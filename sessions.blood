@@ -56,12 +56,15 @@ pub fn parse(text: str) -> Vec<Session> fails { Invalid } {
     out
 }
 
-/// The arguments for OpenSSH's `ssh` that open `s` in an interactive terminal, or `.None` when the
-/// session isn't SSH or a value could be mistaken for an option (starts with `-`) or is out of range.
-///
-/// A startup command runs on the server and then replaces itself with the login shell, which
-/// assumes a POSIX shell on the other side.
-pub fn ssh_args(s: Session) -> Option<Vec<str>> {
+/// How to reach a session: the options for OpenSSH and the destination (`user@host`).
+pub struct Target {
+    options: Vec<str>
+    destination: str
+}
+
+/// The connection part of `s`, for `ssh`, `sftp` or `scp -S`; or `.None` when the session isn't
+/// SSH or a value could be mistaken for an option (starts with `-`) or is out of range.
+pub fn target(s: Session) -> Option<Target> {
     if s.protocol != "ssh" || s.port < 1i64 || s.port > 65535i64 {
         return .None
     }
@@ -79,6 +82,19 @@ pub fn ssh_args(s: Session) -> Option<Vec<str>> {
         out.push("-J")
         out.push(s.jump_host.clone())
     }
+    let destination: str = if s.username.is_empty() { s.host.clone() } else { "${s.username}@${s.host}" }
+    .Some(Target { options: move out, destination })
+}
+
+/// The arguments for OpenSSH's `ssh` that open `s` in an interactive terminal, or `.None` as in
+/// `target`.
+///
+/// A startup command runs on the server and then replaces itself with the login shell, which
+/// assumes a POSIX shell on the other side.
+pub fn ssh_args(s: Session) -> Option<Vec<str>> {
+    let .Some(t) = target(s) else { return .None }
+    let Target { options, destination } = move t
+    let out: Vec<str> = move options
     if s.agent_forwarding {
         out.push("-A")
     }
@@ -86,9 +102,9 @@ pub fn ssh_args(s: Session) -> Option<Vec<str>> {
         out.push("-t")
     }
     out.push("--")
-    out.push(if s.username.is_empty() { s.host.clone() } else { "${s.username}@${s.host}" })
+    out.push(move destination)
     if !s.startup_command.is_empty() {
         out.push("${s.startup_command}; exec $$SHELL -l")
     }
-    .Some(out)
+    .Some(move out)
 }
