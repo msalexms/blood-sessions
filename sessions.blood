@@ -108,3 +108,88 @@ pub fn ssh_args(s: Session) -> Option<Vec<str>> {
     }
     .Some(move out)
 }
+
+/// Reads `user@host:port` (user and port optional) as a new SSH session named after it, or
+/// `.None` when it isn't one.
+pub fn from_address(text: str, id: str) -> Option<Session> {
+    let address: str = text.trim().clone()
+    if address.is_empty() {
+        return .None
+    }
+    let at: u64 = 0u64
+    let colon: u64 = address.len()
+    for i in 0u64..address.len() {
+        let c = address.byte(i)
+        if c == ' ' || c == '\n' || c == '\t' || c == '\r' || c == '"' || c == '/' {
+            return .None
+        }
+        if c == '@' {
+            at = i + 1u64
+            colon = address.len()
+        } else if c == ':' {
+            colon = i
+        }
+    }
+    let port: i64 = 22i64
+    if colon < address.len() {
+        port = 0i64
+        for i in colon + 1u64..address.len() {
+            let c = address.byte(i)
+            if c < '0' || c > '9' || port > 65535i64 {
+                return .None
+            }
+            port = port * 10i64 + (c - '0').to_i64()
+        }
+    }
+    let username: str = if at == 0u64 { "" } else { address[0u64..at - 1u64].clone() }
+    let host: str = address[at..colon].clone()
+    let session = Session {
+        id: id.clone(),
+        name: address.clone(),
+        folder: "",
+        protocol: "ssh",
+        host,
+        port,
+        username,
+        auth_method: "auto",
+        key_path: "",
+        jump_host: "",
+        agent_forwarding: false,
+        startup_command: "",
+        favorite: false,
+    }
+    if target(session).is_none() {
+        return .None
+    }
+    .Some(move session)
+}
+
+/// `text` with `s` added at the end, leaving every existing byte as it was. Only the fields a
+/// new session needs are written; readers default the rest. Fails when the result would not
+/// read back as one more session (an inline `sessions = []` array, or a broken file).
+pub fn append(text: str, s: Session) -> str fails { Invalid } {
+    let before: u64 = parse(text)?.len()
+    let out = std.bytes.Bytes.new()
+    out.push_str(text)
+    if !text.is_empty() && !text.ends_with("\n") {
+        out.push_str("\n")
+    }
+    out.push_str("\n[[sessions]]\n")
+    push_field(mut out, "id", s.id)
+    push_field(mut out, "name", s.name)
+    push_field(mut out, "host", s.host)
+    out.push_str("port = ${s.port}\n")
+    push_field(mut out, "username", s.username)
+    let result: str = std.text.from_utf8_lossy(out.view_of())
+    if parse(result)?.len() != before + 1u64 {
+        fail Invalid { message: "the new entry would not read back" }
+    }
+    result
+}
+
+priv fn push_field(mut out: std.bytes.Bytes, key: str, value: str) {
+    out.push_str(key)
+    out.push_str(" = ")
+    toml.write_toml_basic_str(mut out, value)
+    out.push_str("\n")
+}

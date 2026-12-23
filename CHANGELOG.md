@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+- `from_address` and `append`: add a session without touching the existing ones.
+
 ## 0.2.0
 
 - `target` returns the connection options and destination on their own.

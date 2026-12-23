@@ -53,3 +53,52 @@ protocol = "local"
     assert ssh_args(list[0]).is_none()
     assert ssh_args(list[1]).is_none()
 }
+
+test "reads an address and refuses what is not one" {
+    let .Some(s) = from_address(" deploy@example.com:2222 ", "n1") else {
+        assert false
+        return
+    }
+    assert s.username == "deploy"
+    assert s.host == "example.com"
+    assert s.port == 2222i64
+    let plain: bool = match from_address("example.com", "n2") {
+        .Some(p) => p.port == 22i64,
+        .None => false,
+    }
+    assert plain
+    for bad in ["", "two words", "-oProxyCommand=x", "host:port", "host:99999", "a/b", "user@"] {
+        assert from_address(bad, "x").is_none()
+    }
+}
+
+test "appending keeps the file and adds one session" {
+    let original = """
+# mine
+[[sessions]]
+id = "a1"
+name = "Prod"
+host = "10.0.0.5"
+tags = ["x"]
+"""
+    let .Some(new) = from_address("root@new.example.com", "n1") else {
+        assert false
+        return
+    }
+    let added = append(original, new)?
+    assert added.starts_with(original)
+    let list = parse(added)?
+    assert list.len() == 2u64
+    assert list[1u64].username == "root"
+    assert list[0u64].name == "Prod"
+}
+
+test "refuses to append to a file it would break" {
+    let inline = "sessions = []"
+    let .Some(new) = from_address("h", "n") else {
+        assert false
+        return
+    }
+    let failed = try { append(inline, new)?; false } catch { Invalid { .. } => true }
+    assert failed
+}
