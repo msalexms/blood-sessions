@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- `remove` deletes one session, leaving the rest of the file as it was.
+
 ## 0.3.0
 
 - `from_address` and `append`: add a session without touching the existing ones.

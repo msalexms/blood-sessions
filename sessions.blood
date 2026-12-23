@@ -193,3 +193,60 @@ priv fn push_field(mut out: std.bytes.Bytes, key: str, value: str) {
     toml.write_toml_basic_str(mut out, value)
     out.push_str("\n")
 }
+
+/// `text` without the `[[sessions]]` block whose id is `id`; every other byte stays. Fails
+/// unless the result reads back as the same sessions minus exactly that one, so a layout this
+/// can't cut safely is left untouched.
+pub fn remove(text: str, id: str) -> str fails { Invalid } {
+    let before: Vec<Session> = parse(text)?
+    let found: u64 = 0u64
+    for s in before {
+        if s.id == id {
+            found += 1u64
+        }
+    }
+    if id.is_empty() || found != 1u64 {
+        fail Invalid { message: "no single session has that id" }
+    }
+    // Try dropping each block in turn and keep the cut that removes exactly this session.
+    let starts: Vec<u64> = []
+    let ends: Vec<u64> = []
+    let line_start: u64 = 0u64
+    let open: bool = false
+    for i in 0u64..text.len() + 1u64 {
+        if i < text.len() && text.byte(i) != '\n' {
+            continue
+        }
+        let line: str = text[line_start..i].trim().clone()
+        if line.starts_with("[") && !line.starts_with("[sessions.") && !line.starts_with("[[sessions.") {
+            if open {
+                ends.push(line_start)
+                open = false
+            }
+            if line.starts_with("[[sessions]]") {
+                starts.push(line_start)
+                open = true
+            }
+        }
+        line_start = i + 1u64
+    }
+    if open {
+        ends.push(text.len())
+    }
+    for block in 0u64..starts.len() {
+        let result: str = "${text[0u64..starts[block]]}${text[ends[block]..text.len()]}"
+        let after: Option<Vec<Session>> = try { .Some(parse(result)?) } catch { Invalid { .. } => .None }
+        if after is .Some(list) {
+            let kept: bool = list.len() + 1u64 == before.len()
+            for s in list {
+                if s.id == id {
+                    kept = false
+                }
+            }
+            if kept {
+                return result
+            }
+        }
+    }
+    fail Invalid { message: "this file's layout can't be edited safely" }
+}

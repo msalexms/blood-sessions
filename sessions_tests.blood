@@ -102,3 +102,28 @@ test "refuses to append to a file it would break" {
     let failed = try { append(inline, new)?; false } catch { Invalid { .. } => true }
     assert failed
 }
+
+test "removing one session leaves the rest of the file as it was" {
+    let text = """
+# mine
+[[sessions]]
+id = "a"
+name = "A"
+host = "a"
+
+[[sessions]]
+id = "b"
+name = "B"
+host = "b"
+
+[other]
+keep = true
+"""
+    let left = remove(text, "a")?
+    assert left.contains("# mine")
+    assert left.contains("[other]")
+    assert parse(left)?.len() == 1u64
+    assert parse(left)?[0u64].id == "b"
+    let missing = try { remove(text, "zzz")?; false } catch { Invalid { .. } => true }
+    assert missing
+}
