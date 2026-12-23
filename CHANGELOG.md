@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.0
+
+Read against ssh_config(5) and ssh(1), and compared with what `ssh -G` says:
+
+- `parse_ssh_config` applies the settings of `Host *`, of other patterns, of `Match` by host and of
+  the lines before the first `Host`; the first value wins, as in `ssh`. They were skipped before.
+- It also reads `ForwardAgent`, quotes, escapes and the tokens `%%`, `%d`, `%h`, `%n`, `%p`, `%r`.
+- `from_address` reads IPv6 addresses (`[::1]:2222`), which it used to cut wrongly, and `ssh://`.
+
 ## 0.7.0
 
 - `known_hosts`: a file with the server keys of one session. It is not read from, or written to, an exchange file, so that nobody else chooses which servers you trust.

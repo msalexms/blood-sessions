@@ -23,47 +23,206 @@ priv fn blank(name: str) -> Session {
     }
 }
 
-priv struct HostBlock {
-    aliases: Vec<str>
-    host: str
-    user: str
-    port: i64
+/// One line of an `ssh_config`: the keyword in lower case and its arguments.
+priv struct Directive {
     key: str
-    jump: str
+    args: Vec<str>
 }
 
-priv fn unquoted(value: str) -> str {
-    let n: u64 = value.len()
-    if n >= 2u64 && value.starts_with("\"") && value.ends_with("\"") {
-        return value[1u64..n - 1u64].clone()
-    }
-    value.clone()
-}
-
-/// The words of `text`, separated by spaces or tabs.
-priv fn words(text: str) -> Vec<str> {
+/// Splits the arguments of a line as OpenSSH does: at blanks, with `"` or `'` around those that
+/// contain them, `\` before a quote, a `\` or a blank, and a comment from a `#` that starts a
+/// word. `.None` when a quote is never closed.
+priv fn arguments(line: str) -> Option<Vec<str>> {
     let out: Vec<str> = []
-    let start: u64 = 0u64
-    for i in 0u64..text.len() + 1u64 {
-        if i < text.len() && text.byte(i) != ' ' && text.byte(i) != '\t' {
+    let word = std.bytes.Bytes.new()
+    let in_word: bool = false
+    let quote: u8 = 0u8
+    let i: u64 = 0u64
+    while i < line.len() {
+        let c = line.byte(i)
+        i += 1u64
+        if quote == 0u8 && (c == ' ' || c == '\t') {
+            if in_word {
+                out.push(std.text.from_utf8_lossy(word.view_of()))
+                word.clear()
+                in_word = false
+            }
             continue
         }
-        if i > start {
-            out.push(text[start..i].clone())
+        if c == '#' && !in_word {
+            break
         }
-        start = i + 1u64
+        in_word = true
+        if c == '\\' && i < line.len() {
+            let next = line.byte(i)
+            if next == '"' || next == '\'' || next == '\\' || (quote == 0u8 && next == ' ') {
+                word.push_byte(next)
+                i += 1u64
+                continue
+            }
+        }
+        if quote == 0u8 && (c == '"' || c == '\'') {
+            quote = c
+        } else if quote != 0u8 && c == quote {
+            quote = 0u8
+        } else {
+            word.push_byte(c)
+        }
+    }
+    if quote != 0u8 {
+        return .None
+    }
+    if in_word {
+        out.push(std.text.from_utf8_lossy(word.view_of()))
+    }
+    .Some(out)
+}
+
+/// The lines that say something. A keyword is followed by blanks or by one `=`.
+priv fn directives(text: str) -> Vec<Directive> {
+    let out = Vec.new<Directive>()
+    let line_start: u64 = 0u64
+    for i in 0u64..text.len() + 1u64 {
+        if i < text.len() && text.byte(i) != '\n' {
+            continue
+        }
+        let line: str = text[line_start..i].trim().clone()
+        line_start = i + 1u64
+        if line.is_empty() || line.starts_with("#") {
+            continue
+        }
+        let cut: u64 = 0u64
+        while cut < line.len() && line.byte(cut) != ' ' && line.byte(cut) != '\t' && line.byte(cut) != '=' {
+            cut += 1u64
+        }
+        let rest: str = line[cut..line.len()].trim().clone()
+        if rest.starts_with("=") {
+            rest = rest[1u64..rest.len()].clone()
+        }
+        let .Some(args) = arguments(rest) else { continue }
+        if !args.is_empty() {
+            out.push(Directive { key: std.text.ascii_lower_str(line[0u64..cut].clone()), args: args.clone() })
+        }
     }
     out
 }
 
-/// `line` up to a `#` that starts it or follows a blank, trimmed.
-priv fn without_comment(line: str) -> str {
-    for i in 0u64..line.len() {
-        if line.byte(i) == '#' && (i == 0u64 || line.byte(i - 1u64) == ' ' || line.byte(i - 1u64) == '\t') {
-            return line[0u64..i].trim().clone()
+/// Whether `pattern`, where `*` is any run of characters and `?` any one, is all of `text`.
+priv fn matches(pattern: str, text: str) -> bool {
+    let p: u64 = 0u64
+    let t: u64 = 0u64
+    // Where to go back to: just past the last `*`, and the text it has taken so far.
+    let star: Option<u64> = .None
+    let taken: u64 = 0u64
+    while t < text.len() {
+        if p < pattern.len() && pattern.byte(p) == '*' {
+            p += 1u64
+            star = .Some(p)
+            taken = t
+        } else if p < pattern.len() && (pattern.byte(p) == '?' || pattern.byte(p) == text.byte(t)) {
+            p += 1u64
+            t += 1u64
+        } else if star is .Some(back) {
+            taken += 1u64
+            t = taken
+            p = back
+        } else {
+            return false
         }
     }
-    line.trim().clone()
+    while p < pattern.len() && pattern.byte(p) == '*' {
+        p += 1u64
+    }
+    p == pattern.len()
+}
+
+/// Whether one of `patterns` matches and none of those that start with `!` does.
+priv fn any_matches(patterns: [str], text: str) -> bool {
+    let found: bool = false
+    for pattern in patterns {
+        if pattern.starts_with("!") {
+            if matches(pattern[1u64..pattern.len()], text) {
+                return false
+            }
+        } else if matches(pattern, text) {
+            found = true
+        }
+    }
+    found
+}
+
+/// Whether a `Match` line applies. Only the criteria that depend on the name of the host are
+/// known here; a line with any other doesn't apply.
+priv fn match_applies(args: [str], alias: str, host: str) -> bool {
+    if args.len() == 1u64 {
+        return std.text.ascii_lower_str(args[0u64].clone()) == "all"
+    }
+    let i: u64 = 0u64
+    while i + 1u64 < args.len() {
+        let word: str = std.text.ascii_lower_str(args[i].clone())
+        let negated: bool = word.starts_with("!")
+        let name: str = if negated { word[1u64..word.len()].clone() } else { word }
+        let subject: str = if name == "originalhost" {
+            alias.clone()
+        } else if name == "host" {
+            std.text.ascii_lower_str(host.clone())
+        } else {
+            return false
+        }
+        let patterns: Vec<str> = args[i + 1u64].split(",")
+        if any_matches(patterns.view_of(), subject) == negated {
+            return false
+        }
+        i += 2u64
+    }
+    i == args.len()
+}
+
+/// What the configuration says about one host; each value is the first one given.
+priv struct Found {
+    host: Option<str>
+    user: Option<str>
+    port: Option<i64>
+    key: Option<str>
+    jump: Option<str>
+    forward: Option<bool>
+}
+
+/// Replaces the tokens of `text`: `%%`, and in `values` a letter and what it stands for. `.None`
+/// when it has another token or an environment variable, whose value isn't known here.
+priv fn expand(text: str, values: [(str, str)]) -> Option<str> {
+    if text.contains("$${") {
+        return .None
+    }
+    let out: str = ""
+    let parts: Vec<str> = text.split("%")
+    out.push(parts[0u64])
+    let i: u64 = 1u64
+    while i < parts.len() {
+        if parts[i].is_empty() {
+            // `%%`: the text goes on in the next part.
+            if i + 1u64 >= parts.len() {
+                return .None
+            }
+            out.push("%")
+            out.push(parts[i + 1u64])
+            i += 2u64
+            continue
+        }
+        let known: bool = false
+        for value in values {
+            if parts[i].starts_with(value.0) {
+                out.push(value.1)
+                out.push(parts[i][1u64..parts[i].len()])
+                known = true
+            }
+        }
+        if !known {
+            return .None
+        }
+        i += 1u64
+    }
+    .Some(out)
 }
 
 priv fn port_of(text: str) -> Option<i64> {
@@ -81,79 +240,98 @@ priv fn port_of(text: str) -> Option<i64> {
     if port < 1i64 || port > 65535i64 { .None } else { .Some(port) }
 }
 
-/// The hosts of an OpenSSH client configuration as sessions, in the folder "SSH Config".
+/// The hosts of an OpenSSH client configuration as sessions, in the folder "SSH Config", with
+/// the settings `ssh` would use for each (ssh_config(5)).
 ///
-/// Reads `HostName`, `User`, `Port`, `IdentityFile` and `ProxyJump`; `home` replaces a leading
-/// `~`. Patterns (`*`, `?`, `!`) are not hosts and are skipped, as are `Match` blocks and
-/// `Include`. Ids are left empty: `merge` gives them.
+/// The hosts are the names in `Host` lines that aren't patterns. For each, the first value given
+/// for a setting wins, wherever it is: before the first `Host`, in the host's own block or in
+/// one such as `Host *`. Reads `HostName`, `User`, `Port`, `IdentityFile`, `ProxyJump` and
+/// `ForwardAgent`, and `Match` with `all`, `host` and `originalhost`; other `Match` blocks and
+/// `Include` are skipped. `home` stands for `~` and `%d`. A value with a token or a variable that
+/// can't be known here is left out. Ids are left empty: `merge` gives them.
 pub fn parse_ssh_config(text: str, home: str) -> Vec<Session> {
+    let lines: Vec<Directive> = directives(text)
     let out = Vec.new<Session>()
-    let block = HostBlock { aliases: [], host: "", user: "", port: 0i64, key: "", jump: "" }
-    let line_start: u64 = 0u64
-    for i in 0u64..text.len() + 1u64 {
-        if i < text.len() && text.byte(i) != '\n' {
+    let seen: Vec<str> = []
+    for line in lines {
+        if line.key != "host" {
             continue
         }
-        let line: str = without_comment(text[line_start..i])
-        line_start = i + 1u64
-        let cut: u64 = 0u64
-        while cut < line.len() && line.byte(cut) != ' ' && line.byte(cut) != '\t' && line.byte(cut) != '=' {
-            cut += 1u64
-        }
-        let key: str = std.text.ascii_lower_str(line[0u64..cut].clone())
-        let value: str = line[cut..line.len()].trim().clone()
-        if value.starts_with("=") {
-            value = value[1u64..value.len()].trim().clone()
-        }
-        if key.is_empty() || value.is_empty() {
-            continue
-        }
-        if key == "host" || key == "match" {
-            flush(mut out, block)
-            block = HostBlock {
-                aliases: if key == "host" { words(value) } else { [] },
-                host: "", user: "", port: 0i64, key: "", jump: "",
+        for alias in line.args {
+            if alias.is_empty() || alias.contains("*") || alias.contains("?") || alias.starts_with("!") {
+                continue
             }
-        } else if key == "hostname" && block.host.is_empty() {
-            // As in ssh, the first value given wins.
-            block.host = unquoted(value)
-        } else if key == "user" && block.user.is_empty() {
-            block.user = unquoted(value)
-        } else if key == "port" && block.port == 0i64 {
-            block.port = port_of(unquoted(value)) ?? 0i64
-        } else if key == "identityfile" && block.key.is_empty() {
-            let path: str = unquoted(value)
-            block.key = if path.starts_with("~/") || path.starts_with("~\\") {
-                "${home}\\${path[2u64..path.len()].clone().replace("/", "\\")}".clone()
-            } else {
-                path
+            let again: bool = false
+            for other in seen {
+                if other == alias {
+                    again = true
+                }
             }
-        } else if key == "proxyjump" && block.jump.is_empty() {
-            block.jump = unquoted(value)
+            if !again {
+                seen.push(alias.clone())
+                out.push(session_for(lines.view_of(), alias, home))
+            }
         }
     }
-    flush(mut out, block)
     out
 }
 
-priv fn flush(mut out: Vec<Session>, block: HostBlock) {
-    for quoted_alias in block.aliases {
-        let alias: str = unquoted(quoted_alias)
-        if alias.contains("*") || alias.contains("?") || alias.starts_with("!") {
+priv fn session_for(lines: [Directive], alias: str, home: str) -> Session {
+    let f = Found { host: .None, user: .None, port: .None, key: .None, jump: .None, forward: .None }
+    let applies: bool = true
+    for line in lines {
+        let value: str = line.args[0u64].clone()
+        if line.key == "host" {
+            applies = any_matches(line.args.view_of(), alias)
+        } else if line.key == "match" {
+            let named: str = expand(f.host ?? "%h", [("h", alias.clone())]) ?? alias.clone()
+            applies = match_applies(line.args.view_of(), alias, named)
+        } else if !applies {
             continue
+        } else if line.key == "hostname" && f.host.is_none() {
+            f.host = .Some(value)
+        } else if line.key == "user" && f.user.is_none() {
+            f.user = .Some(value)
+        } else if line.key == "port" && f.port.is_none() {
+            f.port = port_of(value)
+        } else if line.key == "identityfile" && f.key.is_none() {
+            f.key = .Some(value)
+        } else if line.key == "proxyjump" && f.jump.is_none() {
+            f.jump = .Some(value)
+        } else if line.key == "proxycommand" && f.jump.is_none() {
+            // Whichever of the two comes first turns the other off.
+            f.jump = .Some("none")
+        } else if line.key == "forwardagent" && f.forward.is_none() {
+            f.forward = .Some(std.text.ascii_lower_str(value) == "yes")
         }
-        let s: Session = blank(alias)
-        s.folder = "SSH Config"
-        s.host = if block.host.is_empty() { alias.clone() } else { block.host.replace("%h", alias) }
-        s.port = if block.port == 0i64 { 22i64 } else { block.port }
-        s.username = block.user.clone()
-        if !block.key.is_empty() {
-            s.auth_method = "key_file"
-            s.key_path = block.key.clone()
-        }
-        s.jump_host = if std.text.ascii_lower_str(block.jump.clone()) == "none" { "" } else { block.jump.clone() }
-        out.push(move s)
     }
+
+    let s: Session = blank(alias)
+    s.folder = "SSH Config"
+    s.host = expand(f.host ?? "%h", [("h", alias.clone())]) ?? alias.clone()
+    s.port = f.port ?? 22i64
+    s.agent_forwarding = f.forward ?? false
+    let known: Vec<(str, str)> = [
+        ("d", home.clone()), ("h", s.host.clone()), ("n", alias.clone()), ("p", "${s.port}"),
+    ]
+    s.username = expand(f.user ?? "", known.view_of()) ?? ""
+    if !s.username.is_empty() {
+        known.push(("r", s.username.clone()))
+    }
+    let key: str = expand(f.key ?? "", known.view_of()) ?? ""
+    if std.text.ascii_lower_str(key.clone()) != "none" && !key.is_empty() {
+        s.auth_method = "key_file"
+        s.key_path = if key.starts_with("~/") || key.starts_with("~\\") {
+            "${home}\\${key[2u64..key.len()].clone().replace("/", "\\")}".clone()
+        } else {
+            key
+        }
+    }
+    let jump: str = f.jump ?? ""
+    if std.text.ascii_lower_str(jump.clone()) != "none" {
+        s.jump_host = jump
+    }
+    s
 }
 
 /// `list` as the JSON file ams-term exports. There are no passwords in it; key paths are.

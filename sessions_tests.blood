@@ -165,7 +165,6 @@ host = "b"
 
 test "ssh config hosts become sessions" {
     let text = """
-User ignored
 # comment
 Host web w2   # two names
     HostName 10.0.0.1
@@ -199,6 +198,106 @@ Host plain
     assert parse_ssh_config("", "").len() == 0u64
     // Windows line ends.
     assert parse_ssh_config("Host a\r\n  User b\r\n", "")[0u64].username == "b"
+}
+
+test "ssh config: the first value wins, across blocks too" {
+    let text = """
+Compression yes
+Host web
+    HostName 10.0.0.1
+Host web db
+    HostName 10.0.0.2
+    User shared
+Host *.lab !old.lab
+    User lab
+    Port 2222
+Host a.lab old.lab
+    User late
+Host *
+    User everyone
+    IdentityFile ~/.ssh/id_all
+    ForwardAgent yes
+"""
+    let list = parse_ssh_config(text, "C:\\me")
+    assert list.len() == 4u64
+    assert list[0u64].name == "web" && list[0u64].host == "10.0.0.1" && list[0u64].username == "shared"
+    assert list[1u64].name == "db" && list[1u64].host == "10.0.0.2"
+    assert list[2u64].name == "a.lab" && list[2u64].username == "lab" && list[2u64].port == 2222i64
+    // Excluded by the negated pattern.
+    assert list[3u64].name == "old.lab" && list[3u64].username == "late" && list[3u64].port == 22i64
+    for s in list {
+        assert s.key_path == "C:\\me\\.ssh\\id_all" && s.agent_forwarding
+    }
+    // Before any `Host`, a setting is for all of them.
+    assert parse_ssh_config("User first\nHost a\nUser second\n", "")[0u64].username == "first"
+}
+
+test "ssh config: quotes, escapes, = and comments" {
+    let text = "HOST = \"a\" 'b c' # d\n\tIdentityFile=\"C:\\Users\\my name\\k#1\"\n  user \\\"x\\\" # who\nPort 22#2\nHost e\n User \"open\n HostName = h#1 #2\n"
+    let list = parse_ssh_config(text, "")
+    assert list.len() == 3u64
+    assert list[1u64].name == "b c"
+    assert list[0u64].key_path == "C:\\Users\\my name\\k#1"
+    assert list[0u64].username == "\"x\""
+    // A line with an open quote is skipped.
+    assert list[2u64].username == "" && list[2u64].host == "h#1"
+}
+
+test "ssh config: tokens" {
+    let text = """
+Host a
+    HostName %h-100%%.example.com
+    User me
+    Port 2200
+    IdentityFile %d/.ssh/%r@%n_%p
+Host b
+    User %u
+    IdentityFile $${KEYS}/b
+Host c
+    IdentityFile none
+    ProxyCommand nc %h %p
+    ProxyJump web
+Host d
+    ProxyJump none
+"""
+    let list = parse_ssh_config(text, "/home/me")
+    assert list[0u64].host == "a-100%.example.com"
+    assert list[0u64].key_path == "/home/me/.ssh/me@a_2200"
+    // Not known here, so left out instead of taken literally.
+    assert list[1u64].username == "" && list[1u64].key_path == "" && list[1u64].auth_method == "auto"
+    assert list[2u64].key_path == "" && list[2u64].jump_host == ""
+    assert list[3u64].jump_host == ""
+}
+
+test "ssh config: Match by host" {
+    let text = """
+Host a
+    HostName a.example.com
+Host b
+Match originalhost b,c
+    User matched
+Match host *.example.com,!x.example.com
+    Port 2200
+Match !host *.example.com
+    Port 2300
+Match exec "whoami"
+    User wrong
+Match all
+    User rest
+"""
+    let list = parse_ssh_config(text, "")
+    assert list.len() == 2u64
+    assert list[0u64].port == 2200i64 && list[0u64].username == "rest"
+    assert list[1u64].port == 2300i64 && list[1u64].username == "matched"
+}
+
+test "patterns" {
+    for good in [("*", ""), ("*", "x"), ("a*c", "abbc"), ("a*b*c", "aXbYbZc"), ("192.168.0.?", "192.168.0.7"), ("a", "a")] {
+        assert matches(good.0, good.1)
+    }
+    for bad in [("", "x"), ("?", ""), ("a*c", "abd"), ("192.168.0.?", "192.168.0.77"), ("a", "A")] {
+        assert !matches(bad.0, bad.1)
+    }
 }
 
 test "sessions survive the trip through JSON and merging skips the ones already there" {
@@ -246,4 +345,21 @@ test "a session can keep its server keys apart" {
     assert theirs[0u64].known_hosts == ""
     list[0u64].known_hosts = "a\" -oProxyCommand=x"
     assert target(list[0u64]).is_none()
+}
+
+test "addresses: IPv6 and ssh URIs" {
+    for case in [
+        ("me@[::1]:2222", "me", "::1", 2222i64),
+        ("[fe80::1%eth0]", "", "fe80::1%eth0", 22i64),
+        ("me@2001:db8::1", "me", "2001:db8::1", 22i64),
+        ("ssh://me@example.com:2200", "me", "example.com", 2200i64),
+        ("SSH://example.com/", "", "example.com", 22i64),
+        ("host:23", "", "host", 23i64),
+    ] {
+        let .Some(s) = from_address(case.0, "i") else { assert false; return }
+        assert s.username == case.1 && s.host == case.2 && s.port == case.3
+    }
+    for bad in ["[::1", "[::1]22", "[host]:22", "ssh://", "ssh://me%40x@h", "ssh://h/path", "http://h", "me@[]"] {
+        assert from_address(bad, "i").is_none()
+    }
 }

@@ -5,7 +5,7 @@ Saved SSH sessions for [Blood](https://github.com/anomalyco/blood): read a `sess
 each entry with OpenSSH.
 
 ```
-Dep { name: "sessions", source: .Git { url: "https://github.com/OWNER/blood-sessions", tag: "v0.7.0" } }
+Dep { name: "sessions", source: .Git { url: "https://github.com/OWNER/blood-sessions", tag: "v0.8.0" } }
 ```
 
 ```
@@ -26,5 +26,13 @@ if sessions.ssh_args(list[0]) is .Some(args) {
 - Passwords are not part of the file; `ssh` asks for them in the terminal.
 - Values that `ssh` could read as options are refused.
 - A `startup_command` assumes a POSIX shell on the server.
+
+## Standards
+
+`parse_ssh_config` follows ssh_config(5) for `HostName`, `User`, `Port`, `IdentityFile` (the first
+one), `ProxyJump` and `ForwardAgent`. Not covered: `Include`, because it takes reading files;
+`Match` by anything but `all`, `host` and `originalhost`; `ProxyCommand`; environment variables, and
+tokens such as `%u` that depend on this computer. A value that uses one of the last two is left out.
+`from_address` reads the destinations of ssh(1), except `ssh://` ones with encoded characters.
 
 `blood test` runs the tests. MIT license.

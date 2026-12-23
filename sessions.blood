@@ -121,9 +121,20 @@ pub fn ssh_args(s: Session) -> Option<Vec<str>> {
 }
 
 /// Reads `user@host:port` (user and port optional) as a new SSH session named after it, or
-/// `.None` when it isn't one.
+/// `.None` when it isn't one. Also `ssh://user@host:port`. An IPv6 address goes in brackets when
+/// a port follows: `[::1]:2222`.
 pub fn from_address(text: str, id: str) -> Option<Session> {
     let address: str = text.trim().clone()
+    if address.len() > 6u64 && std.text.ascii_lower_str(address[0u64..6u64].clone()) == "ssh://" {
+        address = address[6u64..address.len()].clone()
+        if address.ends_with("/") {
+            address = address[0u64..address.len() - 1u64].clone()
+        }
+        if address.contains("%") {
+            // An encoded character: not worth guessing.
+            return .None
+        }
+    }
     if address.is_empty() {
         return .None
     }
@@ -141,6 +152,24 @@ pub fn from_address(text: str, id: str) -> Option<Session> {
             colon = i
         }
     }
+    let host: str = address[at..address.len()].clone()
+    if host.starts_with("[") {
+        let close: u64 = try { host.find("]")? } catch { NotFound => return .None }
+        let rest: str = host[close + 1u64..host.len()].clone()
+        if !rest.is_empty() && !rest.starts_with(":") {
+            return .None
+        }
+        colon = at + close + 1u64
+        host = host[1u64..close].clone()
+        if !host.contains(":") {
+            return .None
+        }
+    } else if host.split(":").len() > 2u64 {
+        // A bare IPv6 address: its colons don't lead to a port.
+        colon = address.len()
+    } else {
+        host = address[at..colon].clone()
+    }
     let port: i64 = 22i64
     if colon < address.len() {
         port = 0i64
@@ -153,7 +182,6 @@ pub fn from_address(text: str, id: str) -> Option<Session> {
         }
     }
     let username: str = if at == 0u64 { "" } else { address[0u64..at - 1u64].clone() }
-    let host: str = address[at..colon].clone()
     let session = Session {
         id: id.clone(),
         name: address.clone(),
