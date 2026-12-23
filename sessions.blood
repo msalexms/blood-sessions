@@ -1,0 +1,94 @@
+/// Saved terminal sessions in ams-term's `sessions.toml` format, and the OpenSSH command line that
+/// opens one. Pure functions: you read the file, this parses it. Passwords are never in the file.
+namespace sessions
+
+pub struct Session {
+    id: str
+    name: str
+    folder: str
+    /// `"ssh"` or `"local"`.
+    protocol: str
+    host: str
+    port: i64
+    username: str
+    /// `"auto"`, `"password"`, `"key_file"` or `"agent"`.
+    auth_method: str
+    key_path: str
+    jump_host: str
+    agent_forwarding: bool
+    startup_command: str
+    favorite: bool
+}
+
+@derive(std.Show)
+pub struct Invalid {
+    message: str
+}
+
+/// Parses the text of `sessions.toml`. Entries without a name or a host are skipped, so one bad
+/// entry never hides the rest. Missing fields take ams-term's defaults.
+pub fn parse(text: str) -> Vec<Session> fails { Invalid } {
+    let doc = try { toml.parse(text)? } catch { toml.Error { msg, .. } => fail Invalid { message: msg.clone() } }
+    let out = Vec.new<Session>()
+    let items = doc.get_array("sessions") ?? []
+    for item in items {
+        let name = item.get_str("name") ?? ""
+        let host = item.get_str("host") ?? ""
+        if name.is_empty() || host.is_empty() {
+            continue
+        }
+        out.push(Session {
+            name,
+            host,
+            id: item.get_str("id") ?? "",
+            folder: item.get_str("folder") ?? "",
+            protocol: item.get_str("protocol") ?? "ssh",
+            port: item.get_int("port") ?? 22i64,
+            username: item.get_str("username") ?? "",
+            auth_method: item.get_str("auth_method") ?? "auto",
+            key_path: item.get_str("key_path") ?? "",
+            jump_host: item.get_str("jump_host") ?? "",
+            agent_forwarding: item.get_bool("agent_forwarding") ?? false,
+            startup_command: item.get_str("startup_command") ?? "",
+            favorite: item.get_bool("favorite") ?? false,
+        })
+    }
+    out
+}
+
+/// The arguments for OpenSSH's `ssh` that open `s` in an interactive terminal, or `.None` when the
+/// session isn't SSH or a value could be mistaken for an option (starts with `-`) or is out of range.
+///
+/// A startup command runs on the server and then replaces itself with the login shell, which
+/// assumes a POSIX shell on the other side.
+pub fn ssh_args(s: Session) -> Option<Vec<str>> {
+    if s.protocol != "ssh" || s.port < 1i64 || s.port > 65535i64 {
+        return .None
+    }
+    if s.host.is_empty() || s.host.starts_with("-") || s.username.starts_with("-") || s.jump_host.starts_with("-") {
+        return .None
+    }
+    let out = Vec.new<str>()
+    out.push("-p")
+    out.push("${s.port}")
+    if s.auth_method == "key_file" && !s.key_path.is_empty() {
+        out.push("-i")
+        out.push(s.key_path.clone())
+    }
+    if !s.jump_host.is_empty() {
+        out.push("-J")
+        out.push(s.jump_host.clone())
+    }
+    if s.agent_forwarding {
+        out.push("-A")
+    }
+    if !s.startup_command.is_empty() {
+        out.push("-t")
+    }
+    out.push("--")
+    out.push(if s.username.is_empty() { s.host.clone() } else { "${s.username}@${s.host}" })
+    if !s.startup_command.is_empty() {
+        out.push("${s.startup_command}; exec $$SHELL -l")
+    }
+    .Some(out)
+}

@@ -1,0 +1,55 @@
+namespace sessions
+
+test "parses entries, fills defaults and skips incomplete ones" {
+    let list = parse("""
+[[sessions]]
+id = "a1"
+name = "Prod"
+host = "10.0.0.5"
+username = "deploy"
+favorite = true
+created_at = "2026-01-02T03:04:05Z"
+
+[[sessions]]
+name = "no host"
+""")?
+    assert list.len() == 1
+    assert list[0].port == 22i64
+    assert list[0].protocol == "ssh"
+    assert list[0].favorite
+}
+
+test "ssh arguments carry port, key, jump host and agent" {
+    let list = parse("""
+[[sessions]]
+name = "Prod"
+host = "example.com"
+port = 2222
+username = "deploy"
+auth_method = "key_file"
+key_path = '/keys/id_ed25519'
+jump_host = "bastion"
+agent_forwarding = true
+""")?
+    let args = ssh_args(list[0]) ?? []
+    let want = ["-p", "2222", "-i", "/keys/id_ed25519", "-J", "bastion", "-A", "--", "deploy@example.com"]
+    assert args.len() == want.len()
+    for i in 0u64..want.len() {
+        assert args[i] == want[i]
+    }
+}
+
+test "refuses values that look like options" {
+    let list = parse("""
+[[sessions]]
+name = "bad"
+host = "-oProxyCommand=calc"
+
+[[sessions]]
+name = "local"
+host = "localhost"
+protocol = "local"
+""")?
+    assert ssh_args(list[0]).is_none()
+    assert ssh_args(list[1]).is_none()
+}
