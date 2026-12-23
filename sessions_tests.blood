@@ -233,3 +233,17 @@ test "foreign JSON and unsafe entries are refused" {
     assert merged.added == 1u64
     assert parse(merged.text)?[0u64].name == "ok"
 }
+
+test "a session can keep its server keys apart" {
+    let list = parse("[[sessions]]\nid = \"a\"\nname = \"n\"\nhost = \"h\"\nknown_hosts = 'C:\\my files\\kh'\n")?
+    let .Some(t) = target(list[0u64]) else { assert false; return }
+    assert t.options == ["-p", "22", "-o", "UserKnownHostsFile=\"C:/my files/kh\""]
+    let again = parse(append("", list[0u64])?)?
+    assert again[0u64].known_hosts == "C:\\my files\\kh"
+    // Trust never travels in an exchange file.
+    assert !to_json(list.view_of()).contains("kh")
+    let theirs = from_json("[{\"name\":\"x\",\"host\":\"h\",\"known_hosts\":\"/evil\"}]")?
+    assert theirs[0u64].known_hosts == ""
+    list[0u64].known_hosts = "a\" -oProxyCommand=x"
+    assert target(list[0u64]).is_none()
+}

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.0
+
+- `known_hosts`: a file with the server keys of one session. It is not read from, or written to, an exchange file, so that nobody else chooses which servers you trust.
+
 ## 0.6.0
 
 - `parse_ssh_config` reads the hosts of `~/.ssh/config`.

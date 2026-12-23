@@ -14,6 +14,8 @@ pub struct Session {
     /// `"auto"`, `"password"`, `"key_file"` or `"agent"`.
     auth_method: str
     key_path: str
+    /// A `known_hosts` file only for this session; empty for the user's own.
+    known_hosts: str
     jump_host: str
     agent_forwarding: bool
     startup_command: str
@@ -47,6 +49,7 @@ pub fn parse(text: str) -> Vec<Session> fails { Invalid } {
             username: item.get_str("username") ?? "",
             auth_method: item.get_str("auth_method") ?? "auto",
             key_path: item.get_str("key_path") ?? "",
+            known_hosts: item.get_str("known_hosts") ?? "",
             jump_host: item.get_str("jump_host") ?? "",
             agent_forwarding: item.get_bool("agent_forwarding") ?? false,
             startup_command: item.get_str("startup_command") ?? "",
@@ -77,6 +80,14 @@ pub fn target(s: Session) -> Option<Target> {
     if s.auth_method == "key_file" && !s.key_path.is_empty() {
         out.push("-i")
         out.push(s.key_path.clone())
+    }
+    if !s.known_hosts.is_empty() {
+        if s.known_hosts.contains("\"") {
+            return .None
+        }
+        // OpenSSH splits this value at spaces and reads `\` as an escape.
+        out.push("-o")
+        out.push("UserKnownHostsFile=\"${s.known_hosts.replace("\\", "/")}\"")
     }
     if !s.jump_host.is_empty() {
         out.push("-J")
@@ -153,6 +164,7 @@ pub fn from_address(text: str, id: str) -> Option<Session> {
         username,
         auth_method: "auto",
         key_path: "",
+        known_hosts: "",
         jump_host: "",
         agent_forwarding: false,
         startup_command: "",
@@ -184,6 +196,7 @@ pub fn append(text: str, s: Session) -> str fails { Invalid } {
     if s.auth_method != "auto" { push_field(mut out, "auth_method", s.auth_method) }
     if !s.folder.is_empty() { push_field(mut out, "folder", s.folder) }
     if !s.key_path.is_empty() { push_field(mut out, "key_path", s.key_path) }
+    if !s.known_hosts.is_empty() { push_field(mut out, "known_hosts", s.known_hosts) }
     if !s.jump_host.is_empty() { push_field(mut out, "jump_host", s.jump_host) }
     if !s.startup_command.is_empty() { push_field(mut out, "startup_command", s.startup_command) }
     if s.agent_forwarding { out.push_str("agent_forwarding = true\n") }

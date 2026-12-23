@@ -5,7 +5,7 @@ Saved SSH sessions for [Blood](https://github.com/anomalyco/blood): read a `sess
 each entry with OpenSSH.
 
 ```
-Dep { name: "sessions", source: .Git { url: "https://github.com/OWNER/blood-sessions", tag: "v0.6.0" } }
+Dep { name: "sessions", source: .Git { url: "https://github.com/OWNER/blood-sessions", tag: "v0.7.0" } }
 ```
 
 ```

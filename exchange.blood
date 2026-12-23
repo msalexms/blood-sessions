@@ -15,6 +15,7 @@ priv fn blank(name: str) -> Session {
         username: "",
         auth_method: "auto",
         key_path: "",
+        known_hosts: "",
         jump_host: "",
         agent_forwarding: false,
         startup_command: "",
