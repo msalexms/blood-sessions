@@ -127,3 +127,38 @@ keep = true
     let missing = try { remove(text, "zzz")?; false } catch { Invalid { .. } => true }
     assert missing
 }
+
+test "editing changes one session and keeps the other fields" {
+    let text = """
+[[sessions]]
+id = "a"
+name = "A"
+host = "a"
+tags = ["keep"]
+
+[[sessions]]
+id = "b"
+name = "B"
+host = "b"
+"""
+    let renamed = rename(text, "a", "New \"name\"")?
+    let list = parse(renamed)?
+    assert list[0u64].name == "New \"name\""
+    assert list[1u64].name == "B"
+    assert renamed.contains("tags = [\"keep\"]")
+
+    let .Some(to) = from_address("me@other:2022", "x") else {
+        assert false
+        return
+    }
+    let moved = parse(move_to(text, "b", to)?)?
+    assert moved[1u64].host == "other"
+    assert moved[1u64].port == 2022i64
+    assert moved[1u64].username == "me"
+    assert moved[1u64].name == "B"
+    assert moved[0u64].host == "a"
+
+    assert parse(set_favorite(text, "a", true)?)?[0u64].favorite
+    let missing = try { rename(text, "zzz", "n")?; false } catch { Invalid { .. } => true }
+    assert missing
+}

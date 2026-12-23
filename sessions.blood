@@ -194,10 +194,14 @@ priv fn push_field(mut out: std.bytes.Bytes, key: str, value: str) {
     out.push_str("\n")
 }
 
-/// `text` without the `[[sessions]]` block whose id is `id`; every other byte stays. Fails
-/// unless the result reads back as the same sessions minus exactly that one, so a layout this
-/// can't cut safely is left untouched.
-pub fn remove(text: str, id: str) -> str fails { Invalid } {
+priv struct Block {
+    start: u64
+    end: u64
+}
+
+/// The byte range of the `[[sessions]]` block whose id is `id`: the one whose removal leaves
+/// every other session and no `id`. Fails when the layout can't be cut safely.
+priv fn block_of(text: str, id: str) -> Block fails { Invalid } {
     let before: Vec<Session> = parse(text)?
     let found: u64 = 0u64
     for s in before {
@@ -244,9 +248,107 @@ pub fn remove(text: str, id: str) -> str fails { Invalid } {
                 }
             }
             if kept {
-                return result
+                return Block { start: starts[block], end: ends[block] }
             }
         }
     }
     fail Invalid { message: "this file's layout can't be edited safely" }
+}
+
+/// `text` without the `[[sessions]]` block whose id is `id`; every other byte stays. Fails
+/// unless the result reads back as the same sessions minus exactly that one, so a layout this
+/// can't cut safely is left untouched.
+pub fn remove(text: str, id: str) -> str fails { Invalid } {
+    let block: Block = block_of(text, id)?
+    "${text[0u64..block.start]}${text[block.end..text.len()]}"
+}
+
+/// `block` with the line that sets `key` replaced by `key = value`, or with that line added
+/// right after the header. Lines of sub-tables such as `[sessions.x]` are left alone.
+priv fn with_line(block: str, key: str, value: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let done: bool = false
+    let in_sub: bool = false
+    let header_end: u64 = 0u64
+    let line_start: u64 = 0u64
+    for i in 0u64..block.len() + 1u64 {
+        if i < block.len() && block.byte(i) != '\n' {
+            continue
+        }
+        let end: u64 = if i < block.len() { i + 1u64 } else { i }
+        let line: str = block[line_start..end].clone()
+        let trimmed: str = line.trim().clone()
+        if trimmed.starts_with("[[sessions]]") {
+            header_end = out.len() + line.len()
+        } else if trimmed.starts_with("[") {
+            in_sub = true
+        }
+        let sets_key: bool = !done && !in_sub && trimmed.starts_with(key)
+            && trimmed[key.len()..trimmed.len()].trim().starts_with("=")
+        if sets_key {
+            out.push_str("$key = $value\n")
+            done = true
+        } else {
+            out.push_str(line)
+        }
+        line_start = end
+    }
+    let result: str = std.text.from_utf8_lossy(out.view_of())
+    if done {
+        result
+    } else {
+        "${result[0u64..header_end]}$key = $value\n${result[header_end..result.len()]}"
+    }
+}
+
+priv fn quoted(value: str) -> str {
+    let out = std.bytes.Bytes.new()
+    toml.write_toml_basic_str(mut out, value)
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Accepts `result` only when it still reads as the same sessions, in the same order.
+priv fn checked(text: str, result: str) -> str fails { Invalid } {
+    let before: Vec<Session> = parse(text)?
+    let after: Vec<Session> = parse(result)?
+    if before.len() != after.len() {
+        fail Invalid { message: "the change would not read back" }
+    }
+    for i in 0u64..before.len() {
+        if before[i].id != after[i].id {
+            fail Invalid { message: "the change would not read back" }
+        }
+    }
+    result.clone()
+}
+
+/// `text` with session `id` renamed.
+pub fn rename(text: str, id: str, name: str) -> str fails { Invalid } {
+    if name.is_empty() {
+        fail Invalid { message: "a session needs a name" }
+    }
+    let block: Block = block_of(text, id)?
+    let changed: str = with_line(text[block.start..block.end].clone(), "name", quoted(name))
+    checked(text, "${text[0u64..block.start]}$changed${text[block.end..text.len()]}")?
+}
+
+/// `text` with session `id` pointing at the host, port and user of `to` (see `from_address`).
+/// Everything else about the session stays.
+pub fn move_to(text: str, id: str, to: Session) -> str fails { Invalid } {
+    if target(to).is_none() {
+        fail Invalid { message: "not an SSH address" }
+    }
+    let block: Block = block_of(text, id)?
+    let changed: str = text[block.start..block.end].clone()
+    changed = with_line(changed, "host", quoted(to.host))
+    changed = with_line(changed, "port", "${to.port}")
+    changed = with_line(changed, "username", quoted(to.username))
+    checked(text, "${text[0u64..block.start]}$changed${text[block.end..text.len()]}")?
+}
+
+/// `text` with session `id` marked or unmarked as a favourite.
+pub fn set_favorite(text: str, id: str, favorite: bool) -> str fails { Invalid } {
+    let block: Block = block_of(text, id)?
+    let changed: str = with_line(text[block.start..block.end].clone(), "favorite", if favorite { "true" } else { "false" })
+    checked(text, "${text[0u64..block.start]}$changed${text[block.end..text.len()]}")?
 }

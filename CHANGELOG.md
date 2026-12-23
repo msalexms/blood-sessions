@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0
+
+- `rename`, `move_to` and `set_favorite` change one session in place.
+
 ## 0.4.0
 
 - `remove` deletes one session, leaving the rest of the file as it was.
