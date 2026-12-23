@@ -164,8 +164,8 @@ pub fn from_address(text: str, id: str) -> Option<Session> {
     .Some(move session)
 }
 
-/// `text` with `s` added at the end, leaving every existing byte as it was. Only the fields a
-/// new session needs are written; readers default the rest. Fails when the result would not
+/// `text` with `s` added at the end, leaving every existing byte as it was. Fields that hold their
+/// default are not written. Fails when the result would not
 /// read back as one more session (an inline `sessions = []` array, or a broken file).
 pub fn append(text: str, s: Session) -> str fails { Invalid } {
     let before: u64 = parse(text)?.len()
@@ -180,6 +180,14 @@ pub fn append(text: str, s: Session) -> str fails { Invalid } {
     push_field(mut out, "host", s.host)
     out.push_str("port = ${s.port}\n")
     push_field(mut out, "username", s.username)
+    if s.protocol != "ssh" { push_field(mut out, "protocol", s.protocol) }
+    if s.auth_method != "auto" { push_field(mut out, "auth_method", s.auth_method) }
+    if !s.folder.is_empty() { push_field(mut out, "folder", s.folder) }
+    if !s.key_path.is_empty() { push_field(mut out, "key_path", s.key_path) }
+    if !s.jump_host.is_empty() { push_field(mut out, "jump_host", s.jump_host) }
+    if !s.startup_command.is_empty() { push_field(mut out, "startup_command", s.startup_command) }
+    if s.agent_forwarding { out.push_str("agent_forwarding = true\n") }
+    if s.favorite { out.push_str("favorite = true\n") }
     let result: str = std.text.from_utf8_lossy(out.view_of())
     if parse(result)?.len() != before + 1u64 {
         fail Invalid { message: "the new entry would not read back" }

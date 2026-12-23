@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0
+
+- `parse_ssh_config` reads the hosts of `~/.ssh/config`.
+- `to_json` and `from_json`: the file ams-term exports and imports.
+- `merge` adds sessions to a file, skipping the ones it already has.
+- `append` also writes the key, jump host, folder and the other optional fields.
+
 ## 0.5.0
 
 - `rename`, `move_to` and `set_favorite` change one session in place.

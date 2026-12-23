@@ -162,3 +162,74 @@ host = "b"
     let missing = try { rename(text, "zzz", "n")?; false } catch { Invalid { .. } => true }
     assert missing
 }
+
+test "ssh config hosts become sessions" {
+    let text = """
+User ignored
+# comment
+Host web w2   # two names
+    HostName 10.0.0.1
+    User root
+    Port 2200
+    IdentityFile ~/.ssh/id_web
+    IdentityFile ~/.ssh/second
+Host *.lab !x
+    User nobody
+Host "quoted"
+    hostname=%h.example.com
+    ProxyJump web
+Match user x
+    HostName nowhere
+Host plain
+    Port 99999
+"""
+    let list = parse_ssh_config(text, "C:\\Users\\me")
+    assert list.len() == 4u64
+    assert list[0u64].name == "web"
+    assert list[1u64].name == "w2"
+    assert list[1u64].host == "10.0.0.1"
+    assert list[1u64].port == 2200i64
+    assert list[1u64].username == "root"
+    assert list[1u64].auth_method == "key_file"
+    assert list[1u64].key_path == "C:\\Users\\me\\.ssh\\id_web"
+    assert list[2u64].host == "quoted.example.com"
+    assert list[2u64].jump_host == "web"
+    assert list[3u64].host == "plain"
+    assert list[3u64].port == 22i64
+    assert parse_ssh_config("", "").len() == 0u64
+    // Windows line ends.
+    assert parse_ssh_config("Host a\r\n  User b\r\n", "")[0u64].username == "b"
+}
+
+test "sessions survive the trip through JSON and merging skips the ones already there" {
+    let list = parse_ssh_config("Host a\n  HostName 1.1.1.1\n  User \"r\\\"oot\"\n  IdentityFile C:\\k\nHost b\n  HostName 2.2.2.2\n", "")
+    let back = from_json(to_json(list.view_of()))?
+    assert back.len() == 2u64
+    assert back[0u64].username == list[0u64].username
+    assert back[0u64].key_path == "C:\\k"
+    assert back[0u64].folder == "SSH Config"
+    assert back[1u64].jump_host == ""
+
+    let have = "# mine\n[[sessions]]\nid = \"im1\"\nname = \"B\"\nhost = \"other\"\n"
+    let merged = merge(have, back.view_of(), "im")?
+    assert merged.added == 1u64
+    assert merged.text.starts_with(have)
+    let now = parse(merged.text)?
+    assert now.len() == 2u64
+    assert now[1u64].id == "im2"
+    assert now[1u64].auth_method == "key_file"
+    assert now[1u64].folder == "SSH Config"
+    assert merge(merged.text, back.view_of(), "im")?.added == 0u64
+}
+
+test "foreign JSON and unsafe entries are refused" {
+    for text in ["hello", "3", "{\"format\":\"other\",\"sessions\":[]}", "{\"format\":\"ams-term-sessions\"}"] {
+        let refused = try { from_json(text)?; false } catch { Invalid { .. } => true }
+        assert refused
+    }
+    let odd = from_json("[{\"name\":\"x\",\"host\":\"-oProxyCommand=calc\"},{\"name\":\"y\",\"host\":\"h\",\"port\":70000},{\"name\":\"z\"},{\"name\":\"ok\",\"host\":\"h\",\"key_path\":null}]")?
+    assert odd.len() == 3u64
+    let merged = merge("", odd.view_of(), "i")?
+    assert merged.added == 1u64
+    assert parse(merged.text)?[0u64].name == "ok"
+}

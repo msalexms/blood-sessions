@@ -1,0 +1,310 @@
+/// Bringing sessions in and out: OpenSSH's `~/.ssh/config`, the JSON file ams-term exports, and
+/// merging either into a `sessions.toml` without duplicates.
+namespace sessions
+
+priv const EXPORT_FORMAT: str = "ams-term-sessions"
+
+priv fn blank(name: str) -> Session {
+    Session {
+        id: "",
+        name: name.clone(),
+        folder: "",
+        protocol: "ssh",
+        host: "",
+        port: 22i64,
+        username: "",
+        auth_method: "auto",
+        key_path: "",
+        jump_host: "",
+        agent_forwarding: false,
+        startup_command: "",
+        favorite: false,
+    }
+}
+
+priv struct HostBlock {
+    aliases: Vec<str>
+    host: str
+    user: str
+    port: i64
+    key: str
+    jump: str
+}
+
+priv fn unquoted(value: str) -> str {
+    let n: u64 = value.len()
+    if n >= 2u64 && value.starts_with("\"") && value.ends_with("\"") {
+        return value[1u64..n - 1u64].clone()
+    }
+    value.clone()
+}
+
+/// The words of `text`, separated by spaces or tabs.
+priv fn words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0u64
+    for i in 0u64..text.len() + 1u64 {
+        if i < text.len() && text.byte(i) != ' ' && text.byte(i) != '\t' {
+            continue
+        }
+        if i > start {
+            out.push(text[start..i].clone())
+        }
+        start = i + 1u64
+    }
+    out
+}
+
+/// `line` up to a `#` that starts it or follows a blank, trimmed.
+priv fn without_comment(line: str) -> str {
+    for i in 0u64..line.len() {
+        if line.byte(i) == '#' && (i == 0u64 || line.byte(i - 1u64) == ' ' || line.byte(i - 1u64) == '\t') {
+            return line[0u64..i].trim().clone()
+        }
+    }
+    line.trim().clone()
+}
+
+priv fn port_of(text: str) -> Option<i64> {
+    if text.is_empty() || text.len() > 5u64 {
+        return .None
+    }
+    let port: i64 = 0i64
+    for i in 0u64..text.len() {
+        let c = text.byte(i)
+        if c < '0' || c > '9' {
+            return .None
+        }
+        port = port * 10i64 + (c - '0').to_i64()
+    }
+    if port < 1i64 || port > 65535i64 { .None } else { .Some(port) }
+}
+
+/// The hosts of an OpenSSH client configuration as sessions, in the folder "SSH Config".
+///
+/// Reads `HostName`, `User`, `Port`, `IdentityFile` and `ProxyJump`; `home` replaces a leading
+/// `~`. Patterns (`*`, `?`, `!`) are not hosts and are skipped, as are `Match` blocks and
+/// `Include`. Ids are left empty: `merge` gives them.
+pub fn parse_ssh_config(text: str, home: str) -> Vec<Session> {
+    let out = Vec.new<Session>()
+    let block = HostBlock { aliases: [], host: "", user: "", port: 0i64, key: "", jump: "" }
+    let line_start: u64 = 0u64
+    for i in 0u64..text.len() + 1u64 {
+        if i < text.len() && text.byte(i) != '\n' {
+            continue
+        }
+        let line: str = without_comment(text[line_start..i])
+        line_start = i + 1u64
+        let cut: u64 = 0u64
+        while cut < line.len() && line.byte(cut) != ' ' && line.byte(cut) != '\t' && line.byte(cut) != '=' {
+            cut += 1u64
+        }
+        let key: str = std.text.ascii_lower_str(line[0u64..cut].clone())
+        let value: str = line[cut..line.len()].trim().clone()
+        if value.starts_with("=") {
+            value = value[1u64..value.len()].trim().clone()
+        }
+        if key.is_empty() || value.is_empty() {
+            continue
+        }
+        if key == "host" || key == "match" {
+            flush(mut out, block)
+            block = HostBlock {
+                aliases: if key == "host" { words(value) } else { [] },
+                host: "", user: "", port: 0i64, key: "", jump: "",
+            }
+        } else if key == "hostname" && block.host.is_empty() {
+            // As in ssh, the first value given wins.
+            block.host = unquoted(value)
+        } else if key == "user" && block.user.is_empty() {
+            block.user = unquoted(value)
+        } else if key == "port" && block.port == 0i64 {
+            block.port = port_of(unquoted(value)) ?? 0i64
+        } else if key == "identityfile" && block.key.is_empty() {
+            let path: str = unquoted(value)
+            block.key = if path.starts_with("~/") || path.starts_with("~\\") {
+                "${home}\\${path[2u64..path.len()].clone().replace("/", "\\")}".clone()
+            } else {
+                path
+            }
+        } else if key == "proxyjump" && block.jump.is_empty() {
+            block.jump = unquoted(value)
+        }
+    }
+    flush(mut out, block)
+    out
+}
+
+priv fn flush(mut out: Vec<Session>, block: HostBlock) {
+    for quoted_alias in block.aliases {
+        let alias: str = unquoted(quoted_alias)
+        if alias.contains("*") || alias.contains("?") || alias.starts_with("!") {
+            continue
+        }
+        let s: Session = blank(alias)
+        s.folder = "SSH Config"
+        s.host = if block.host.is_empty() { alias.clone() } else { block.host.replace("%h", alias) }
+        s.port = if block.port == 0i64 { 22i64 } else { block.port }
+        s.username = block.user.clone()
+        if !block.key.is_empty() {
+            s.auth_method = "key_file"
+            s.key_path = block.key.clone()
+        }
+        s.jump_host = if std.text.ascii_lower_str(block.jump.clone()) == "none" { "" } else { block.jump.clone() }
+        out.push(move s)
+    }
+}
+
+/// `list` as the JSON file ams-term exports. There are no passwords in it; key paths are.
+pub fn to_json(list: [Session]) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\n  \"format\": \"${EXPORT_FORMAT}\",\n  \"version\": 1,\n  \"sessions\": [")
+    let first: bool = true
+    for s in list {
+        out.push_str(if first { "\n    {" } else { ",\n    {" })
+        first = false
+        out.push_str("\n      \"id\": ${std.json.encode(s.id)}")
+        out.push_str(",\n      \"name\": ${std.json.encode(s.name)}")
+        out.push_str(",\n      \"folder\": ${std.json.encode(s.folder)}")
+        out.push_str(",\n      \"protocol\": ${std.json.encode(s.protocol)}")
+        out.push_str(",\n      \"host\": ${std.json.encode(s.host)}")
+        out.push_str(",\n      \"port\": ${s.port}")
+        out.push_str(",\n      \"username\": ${std.json.encode(s.username)}")
+        out.push_str(",\n      \"auth_method\": ${std.json.encode(s.auth_method)}")
+        out.push_str(",\n      \"key_path\": ${json_optional(s.key_path)}")
+        out.push_str(",\n      \"jump_host\": ${json_optional(s.jump_host)}")
+        out.push_str(",\n      \"agent_forwarding\": ${s.agent_forwarding}")
+        out.push_str(",\n      \"startup_command\": ${json_optional(s.startup_command)}")
+        out.push_str(",\n      \"favorite\": ${s.favorite}\n    }")
+    }
+    out.push_str("\n  ]\n}\n")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn json_optional(value: str) -> str {
+    if value.is_empty() { "null" } else { std.json.encode(value) }
+}
+
+/// Reads a file made by `to_json` or by ams-term, or a bare JSON array of sessions. Entries
+/// without a name or a host are skipped. Ids are left empty: `merge` gives them.
+pub fn from_json(text: str) -> Vec<Session> fails { Invalid } {
+    let body: str = if text.starts_with("\u{FEFF}") { text[3u64..text.len()].clone() } else { text.clone() }
+    let doc: std.json.Value = try { std.json.Value.parse(body)? } catch {
+        std.json.Bad { .. } => fail Invalid { message: "not an ams-term sessions export" }
+    }
+    let out = Vec.new<Session>()
+    match doc {
+        .List { items } => read_items(mut out, items.view_of()),
+        .Object { .. } => {
+            let .Some(list) = doc.get_view("sessions") else {
+                fail Invalid { message: "not an ams-term sessions export" }
+            }
+            if json_text(doc, "format", "") != EXPORT_FORMAT {
+                fail Invalid { message: "not an ams-term sessions export" }
+            }
+            match list {
+                .List { items } => read_items(mut out, items.view_of()),
+                _ => fail Invalid { message: "not an ams-term sessions export" },
+            }
+        }
+        _ => fail Invalid { message: "not an ams-term sessions export" },
+    }
+    out
+}
+
+priv fn read_items(mut out: Vec<Session>, items: [std.json.Value]) {
+    for item in items {
+        let s: Session = blank(json_text(item, "name", ""))
+        s.host = json_text(item, "host", "")
+        if s.name.is_empty() || s.host.is_empty() {
+            continue
+        }
+        s.folder = json_text(item, "folder", "")
+        s.protocol = json_text(item, "protocol", "ssh")
+        s.username = json_text(item, "username", "")
+        s.auth_method = json_text(item, "auth_method", "auto")
+        s.key_path = json_text(item, "key_path", "")
+        s.jump_host = json_text(item, "jump_host", "")
+        s.startup_command = json_text(item, "startup_command", "")
+        s.agent_forwarding = json_flag(item, "agent_forwarding")
+        s.favorite = json_flag(item, "favorite")
+        if item.get_view("port") is .Some(port) {
+            // Out of range on purpose when it isn't a port, so `merge` leaves it out.
+            s.port = match port.as_u64() {
+                .Some(n) => if n <= 65535u64 { n.to_i64() } else { 0i64 },
+                .None => 0i64,
+            }
+        }
+        out.push(move s)
+    }
+}
+
+priv fn json_text(value: std.json.Value, key: str, fallback: str) -> str {
+    let .Some(field) = value.get_view(key) else { return fallback.clone() }
+    match field {
+        .Str { value: text } => text.clone(),
+        _ => fallback.clone(),
+    }
+}
+
+priv fn json_flag(value: std.json.Value, key: str) -> bool {
+    let .Some(field) = value.get_view(key) else { return false }
+    match field {
+        .Bool { value: on } => on,
+        _ => false,
+    }
+}
+
+/// What `merge` did: the new file text and how many sessions it gained.
+pub struct Merged {
+    text: str
+    added: u64
+}
+
+/// Adds to the `sessions.toml` in `text` each SSH session of `found` that it doesn't have yet,
+/// leaving what was there as it was. A session is a duplicate when its name, or its host, port
+/// and user together, are taken. One that `ssh` could not open safely (see `target`) is left
+/// out. New ids are `id_prefix` and a number.
+pub fn merge(text: str, found: [Session], id_prefix: str) -> Merged fails { Invalid } {
+    let have: Vec<Session> = parse(text)?
+    let result: str = text.clone()
+    let added: u64 = 0u64
+    let next: u64 = 1u64
+    for s in found {
+        if target(s).is_none() {
+            continue
+        }
+        let taken: bool = false
+        for other in have {
+            let same_place: bool = same_word(other.host, s.host) && other.port == s.port && other.username == s.username
+            if same_word(other.name, s.name) || same_place {
+                taken = true
+            }
+        }
+        if taken {
+            continue
+        }
+        let new: Session = s.clone()
+        loop {
+            new.id = "${id_prefix}${next}"
+            next += 1u64
+            let used: bool = false
+            for other in have {
+                if other.id == new.id {
+                    used = true
+                }
+            }
+            if !used {
+                break
+            }
+        }
+        result = append(result, new)?
+        have.push(move new)
+        added += 1u64
+    }
+    Merged { text: result, added }
+}
+
+priv fn same_word(a: str, b: str) -> bool {
+    std.text.ascii_lower_str(a.clone()) == std.text.ascii_lower_str(b.clone())
+}
