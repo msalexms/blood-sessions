@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.0
+
+- `read_ssh_config` follows `Include`, with wildcards, and knows about this computer: environment
+  variables and the tokens `%u`, `%l` and `%L`.
+- `Match` by `user`, `localuser`, `tagged`, `command`, `version`, `sessiontype`, `canonical` and
+  `final`, written with a blank or with `=`; the tokens `%j` and `%k`.
+
 ## 0.8.0
 
 Read against ssh_config(5) and ssh(1), and compared with what `ssh -G` says:

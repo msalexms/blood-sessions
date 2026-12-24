@@ -5,7 +5,7 @@ Saved SSH sessions for [Blood](https://github.com/anomalyco/blood): read a `sess
 each entry with OpenSSH.
 
 ```
-Dep { name: "sessions", source: .Git { url: "https://github.com/OWNER/blood-sessions", tag: "v0.8.0" } }
+Dep { name: "sessions", source: .Git { url: "https://github.com/OWNER/blood-sessions", tag: "v0.9.0" } }
 ```
 
 ```
@@ -22,17 +22,21 @@ if sessions.ssh_args(list[0]) is .Some(args) {
 - `parse_ssh_config(text, home)` reads the hosts of an OpenSSH `~/.ssh/config`; `from_json` and
   `to_json` read and write the file ams-term exports. `merge(text, found, id_prefix)` adds either
   to a `sessions.toml`, skipping sessions it already has.
-- Pure functions, no file or network access: you read the file and you start `ssh`.
+- `read_ssh_config(path, computer)` does the same with the files it includes, given a `ConfigFiles`:
+  `ConfigFiles.Disk()` reads this computer's.
+- The rest are pure functions, no file or network access: you read the file and you start `ssh`.
 - Passwords are not part of the file; `ssh` asks for them in the terminal.
 - Values that `ssh` could read as options are refused.
 - A `startup_command` assumes a POSIX shell on the server.
 
 ## Standards
 
-`parse_ssh_config` follows ssh_config(5) for `HostName`, `User`, `Port`, `IdentityFile` (the first
-one), `ProxyJump` and `ForwardAgent`. Not covered: `Include`, because it takes reading files;
-`Match` by anything but `all`, `host` and `originalhost`; `ProxyCommand`; environment variables, and
-tokens such as `%u` that depend on this computer. A value that uses one of the last two is left out.
+`read_ssh_config` follows ssh_config(5) for `HostName`, `User`, `Port`, `IdentityFile` (the first
+one), `ProxyJump`, `ForwardAgent`, `Include`, `Host` and `Match`, with tokens and environment
+variables. `parse_ssh_config` is the same for a text alone, without `Include` or this computer's
+names. Not covered: `Match exec`, which would run a command just to list hosts, and
+`Match localnetwork` (those blocks are skipped); `CanonicalizeHostname`; `ProxyCommand`; the tokens
+`%C` and `%i`; and tokens that depend on the server in an `Include`.
 `from_address` reads the destinations of ssh(1), except `ssh://` ones with encoded characters.
 
 `blood test` runs the tests. MIT license.

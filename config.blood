@@ -1,0 +1,211 @@
+/// Reading the OpenSSH client configuration (ssh_config(5)), with the files it includes.
+namespace sessions
+
+/// What a configuration may ask about this computer. What is left empty isn't known, and the
+/// settings that depend on it are left out.
+pub struct Computer {
+    /// Stands for `~` and `%d`.
+    home: str
+    /// The name of the person who runs `ssh`.
+    user: str = ""
+    /// The name of this computer.
+    host_name: str = ""
+    /// Environment variables, for `$${NAME}`.
+    vars: Vec<(str, str)> = []
+    /// What `ssh -V` says it is, such as `OpenSSH_9.5`.
+    version: str = ""
+}
+
+/// Where the files of the configuration come from.
+pub service ConfigFiles {
+    /// The files that `pattern` names, with the wildcards of glob(7), in order.
+    fn find(pattern: str) -> Vec<str>;
+    fn read(path: str) -> Option<str>;
+}
+
+/// No files: `Include` brings nothing.
+pub layer ConfigFiles.None(): ConfigFiles {
+    fn find(_pattern: str) -> Vec<str> { [] }
+    fn read(_path: str) -> Option<str> { .None }
+}
+
+/// The files of this computer.
+pub layer ConfigFiles.Disk(): ConfigFiles needs { std.sys.Fs } {
+    fn find(pattern: str) -> Vec<str> { glob(pattern) }
+    fn read(path: str) -> Option<str> {
+        try { .Some(std.sys.Fs.read_text(path)?) } catch { _ => .None }
+    }
+}
+
+/// The files that `pattern` names, sorted. Only the wildcards `*`, `?` and `[...]` are special,
+/// and they don't take a name that starts with a dot.
+priv fn glob(pattern: str) -> Vec<str> needs { std.sys.Fs } {
+    let found: Vec<str> = [""]
+    let start: u64 = 0
+    for i in 0..pattern.len() + 1 {
+        if i < pattern.len() && pattern.byte(i) != '/' && pattern.byte(i) != '\\' {
+            continue
+        }
+        let part: str = pattern[start..i].clone()
+        let slash: str = if i < pattern.len() { "/" } else { "" }
+        start = i + 1
+        let next: Vec<str> = []
+        for base in found {
+            if !part.contains("*") && !part.contains("?") && !part.contains("[") {
+                next.push("$base$part$slash")
+                continue
+            }
+            let names: Vec<str> = []
+            let entries = try { std.sys.Fs.list(if base.is_empty() { "." } else { base })? } catch { _ => continue }
+            for entry in entries {
+                if (!entry.name.starts_with(".") || part.starts_with(".")) && glob_matches(part, entry.name) {
+                    names.push(entry.name.clone())
+                }
+            }
+            for name in in_order(names) {
+                next.push("$base$name$slash")
+            }
+        }
+        found = next
+    }
+    let out: Vec<str> = []
+    for path in found {
+        let is_there: bool = try { std.sys.Fs.exists(path)? } catch { _ => false }
+        if is_there {
+            out.push(path.clone())
+        }
+    }
+    out
+}
+
+priv fn in_order(names: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    let used: Vec<bool> = []
+    for _ in names {
+        used.push(false)
+    }
+    for _ in names {
+        let best: Option<u64> = .None
+        for i in 0..names.len() {
+            if used[i] {
+                continue
+            }
+            best = match best {
+                .Some(b) => if names[i] < names[b] { .Some(i) } else { .Some(b) },
+                .None => .Some(i),
+            }
+        }
+        if best is .Some(b) {
+            used[b] = true
+            out.push(names[b].clone())
+        }
+    }
+    out
+}
+
+/// Whether the glob(7) `pattern` is all of `name`.
+fn glob_matches(pattern: str, name: str) -> bool {
+    if pattern.is_empty() {
+        return name.is_empty()
+    }
+    let c = pattern.byte(0)
+    let rest: str = pattern[1..pattern.len()].clone()
+    if c == '*' {
+        for i in 0..name.len() + 1 {
+            if glob_matches(rest, name[i..name.len()]) {
+                return true
+            }
+        }
+        return false
+    }
+    if name.is_empty() {
+        return false
+    }
+    let first = name.byte(0)
+    let after: str = name[1..name.len()].clone()
+    if c == '?' {
+        return glob_matches(rest, after)
+    }
+    if c == '[' {
+        let i: u64 = 1
+        let negated: bool = pattern.len() > 1 && (pattern.byte(1) == '!' || pattern.byte(1) == '^')
+        if negated {
+            i = 2
+        }
+        let begin: u64 = i
+        let inside: bool = false
+        // A `]` right at the start is one of the characters.
+        while i < pattern.len() && (pattern.byte(i) != ']' || i == begin) {
+            if i + 2 < pattern.len() && pattern.byte(i + 1) == '-' && pattern.byte(i + 2) != ']' {
+                inside = inside || (first >= pattern.byte(i) && first <= pattern.byte(i + 2))
+                i += 3
+            } else {
+                inside = inside || first == pattern.byte(i)
+                i += 1
+            }
+        }
+        if i < pattern.len() {
+            return inside != negated && glob_matches(pattern[i + 1..pattern.len()], after)
+        }
+        // Never closed: a plain bracket.
+    }
+    first == c && glob_matches(rest, after)
+}
+
+/// How deep files can include one another, as in OpenSSH.
+priv const MAX_DEPTH: u64 = 16
+
+/// The directives of `text` with those of the files it includes in their place, each file
+/// between an `{` and a `}`.
+fn gather(mut out: Vec<Directive>, text: str, computer: Computer, depth: u64) needs { ConfigFiles } {
+    for line in directives(text) {
+        if line.key != "include" {
+            out.push(line.clone())
+            continue
+        }
+        if depth >= MAX_DEPTH {
+            continue
+        }
+        for arg in line.args {
+            let .Some(named) = expand(arg, known_here(computer).view_of(), computer.vars.view_of()) else { continue }
+            for path in ConfigFiles.find(included_path(named, computer.home)) {
+                let .Some(inner) = ConfigFiles.read(path) else { continue }
+                out.push(Directive { key: "{", args: [""] })
+                gather(mut out, inner, computer, depth + 1)
+                out.push(Directive { key: "}", args: [""] })
+            }
+        }
+    }
+}
+
+/// The tokens that don't depend on the server.
+fn known_here(computer: Computer) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = [("d", computer.home.clone())]
+    if !computer.user.is_empty() {
+        out.push(("u", computer.user.clone()))
+    }
+    if !computer.host_name.is_empty() {
+        out.push(("l", computer.host_name.clone()))
+        out.push(("L", computer.host_name.split(".")[0].clone()))
+    }
+    out
+}
+
+priv fn included_path(named: str, home: str) -> str {
+    if named.starts_with("~/") || named.starts_with("~\\") {
+        return "$home/${named[2..named.len()]}"
+    }
+    if named.starts_with("/") || named.starts_with("\\") || (named.len() > 1 && named.byte(1) == ':') {
+        return named.clone()
+    }
+    "$home/.ssh/$named"
+}
+
+/// The hosts of the OpenSSH client configuration at `path` as sessions, following `Include`.
+/// See `parse_ssh_config` for what is read. An unreadable file has no hosts.
+pub fn read_ssh_config(path: str, computer: Computer) -> Vec<Session> needs { ConfigFiles } {
+    let .Some(text) = ConfigFiles.read(path) else { return [] }
+    let lines: Vec<Directive> = []
+    gather(mut lines, text, computer, 0)
+    hosts_in(lines.view_of(), computer)
+}

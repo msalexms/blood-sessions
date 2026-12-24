@@ -1,0 +1,126 @@
+/// `Include`, `Match` and what depends on this computer. The expected values are what `ssh -G`
+/// says of the same files (OpenSSH for Windows), where it knows the keyword.
+namespace sessions
+
+priv layer ConfigFiles.Fake(files: Vec<(str, str)>): ConfigFiles {
+    fn find(pattern: str) -> Vec<str> {
+        let out: Vec<str> = []
+        for file in files {
+            if glob_matches(pattern, file.0) {
+                out.push(file.0.clone())
+            }
+        }
+        out
+    }
+    fn read(path: str) -> Option<str> {
+        for file in files {
+            if file.0 == path {
+                return .Some(file.1.clone())
+            }
+        }
+        .None
+    }
+}
+
+priv fn me() -> Computer {
+    Computer { home: "/h", user: "ana", host_name: "pc.lan", vars: [("KEYS", "/keys"), ("ODD", "%h")], version: "OpenSSH_9.5" }
+}
+
+/// `user@host:port key jump` of the host called `name`.
+priv fn summary(list: Vec<Session>, name: str) -> str {
+    for s in list {
+        if s.name == name {
+            return "${s.username}@${s.host}:${s.port} ${s.key_path} ${s.jump_host}".trim().clone()
+        }
+    }
+    "none"
+}
+
+test "Include: relative, absolute, wildcards and the block it is in" {
+    let files: Vec<(str, str)> = [
+        ("/h/.ssh/config", "Include conf.d/*\nHost inside\n  Include /etc/extra ~/tilde\nHost late\n  User late\nHost *\n  Port 2200\n"),
+        ("/h/.ssh/conf.d/a", "Host one\n  HostName 1.1.1.1\n  User first\n"),
+        ("/h/.ssh/conf.d/b", "Host one two\n  User second\n"),
+        ("/etc/extra", "User extra\nHost late\n  Port 9\n"),
+        ("/h/tilde", "Port 77\n"),
+    ]
+    provide { ConfigFiles.Fake(files) } {
+        let list = read_ssh_config("/h/.ssh/config", me())
+        assert summary(list, "one") == "first@1.1.1.1:2200"
+        assert summary(list, "two") == "second@two:2200"
+        assert summary(list, "inside") == "extra@inside:77"
+        // Included from a block for another host, its own `Host late` says nothing.
+        assert summary(list, "late") == "late@late:2200"
+        assert read_ssh_config("/missing", me()).len() == 0
+    }
+}
+
+test "files that include themselves end" {
+    provide { ConfigFiles.Fake([("/h/.ssh/config", "Host a\n  User u\nInclude config\n")]) } {
+        assert summary(read_ssh_config("/h/.ssh/config", me()), "a") == "u@a:22"
+    }
+}
+
+/// The host `a` with these lines after `Host a`.
+priv fn with_lines(lines: str) -> str {
+    provide { ConfigFiles.Fake([("c", "Host a\n$lines")]) } {
+        summary(read_ssh_config("c", me()), "a")
+    }
+}
+
+test "Match criteria" {
+    assert with_lines("Match user ana\n Port 1\n") == "@a:1"
+    assert with_lines(" User bob\nMatch user ana\n Port 1\n") == "bob@a:22"
+    assert with_lines("Match localuser an* originalhost a\n Port 1\n") == "@a:1"
+    assert with_lines("Match localuser=ana\n Port 1\n") == "@a:1"
+    assert with_lines("Match !localuser ana\n Port 1\n") == "@a:22"
+    assert with_lines(" Tag t\nMatch tagged t,u\n Port 1\n") == "@a:1"
+    assert with_lines("Match tagged t\n Port 1\n") == "@a:22"
+    assert with_lines("Match version OpenSSH_9.*\n Port 1\n") == "@a:1"
+    assert with_lines("Match sessiontype shell\n Port 1\n") == "@a:1"
+    assert with_lines("Match command \"\"\n Port 1\n") == "@a:1"
+    assert with_lines("Match command ls\n Port 1\n") == "@a:22"
+    assert with_lines("Match exec \"true\"\n Port 1\n") == "@a:22"
+    assert with_lines("Match localnetwork 0.0.0.0/0\n Port 1\n") == "@a:22"
+    assert with_lines("Match nonsense x\n Port 1\n") == "@a:22"
+}
+
+test "Match final reads the file again with the final name" {
+    assert with_lines(" HostName b\nMatch final\n Port 1\nHost b\n User late\n") == "late@b:1"
+    assert with_lines(" HostName b\nMatch final host b\n Port 1\n") == "@b:1"
+    assert with_lines(" HostName b\nMatch canonical\n Port 1\n") == "@b:22"
+    assert with_lines(" HostName b\nMatch !final\n Port 1\nMatch final\n Port 2\n") == "@b:1"
+    assert with_lines(" HostName b\nMatch final all\n Port 3\n") == "@b:3"
+    // Without `final` there is no second time.
+    assert with_lines(" HostName b\nHost b\n Port 1\n") == "@b:22"
+}
+
+test "tokens and variables of this computer" {
+    assert with_lines(" IdentityFile $${KEYS}/%u_%L_%l_%%_%k\n") == "@a:22 /keys/ana_pc_pc.lan_%_a"
+    assert with_lines(" HostKeyAlias z\n ProxyJump j\n IdentityFile /%k%j%r\n") == "@a:22 /zjana j"
+    assert with_lines(" IdentityFile $${NOPE}/x\n") == "@a:22"
+    // What a variable holds is not expanded again.
+    assert with_lines(" IdentityFile /$${ODD}\n") == "@a:22 /%h"
+    assert parse_ssh_config("Host a\n IdentityFile /%u\n", "/h")[0].key_path == ""
+}
+
+test "wildcards of glob(7)" {
+    for case in [
+        ("*", "abc", true), ("a*c", "abc", true), ("a?c", "abc", true), ("a?c", "ac", false),
+        ("[a-c]x", "bx", true), ("[!a-c]x", "bx", false), ("[]x]", "]", true), ("[ab", "[ab", true), ("", "a", false),
+    ] {
+        assert glob_matches(case.0, case.1) == case.2
+    }
+}
+
+test "the files of this computer" {
+    // The library's own folder is the current one.
+    provide { std.sys.Host, ConfigFiles.Disk() } {
+        assert ConfigFiles.find("./package.b[l]ood") == ["./package.blood"]
+        let found = ConfigFiles.find("./*.blood")
+        assert found.len() > 3 && found[0] < found[1]
+        assert ConfigFiles.find("./nothing*").len() == 0 && ConfigFiles.find("./nothing").len() == 0
+        assert (ConfigFiles.read("./package.blood") ?? "").contains("sessions")
+        assert ConfigFiles.read("./nothing").is_none()
+    }
+}

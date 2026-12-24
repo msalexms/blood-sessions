@@ -24,7 +24,7 @@ priv fn blank(name: str) -> Session {
 }
 
 /// One line of an `ssh_config`: the keyword in lower case and its arguments.
-priv struct Directive {
+struct Directive {
     key: str
     args: Vec<str>
 }
@@ -79,7 +79,7 @@ priv fn arguments(line: str) -> Option<Vec<str>> {
 }
 
 /// The lines that say something. A keyword is followed by blanks or by one `=`.
-priv fn directives(text: str) -> Vec<Directive> {
+fn directives(text: str) -> Vec<Directive> {
     let out = Vec.new<Directive>()
     let line_start: u64 = 0u64
     for i in 0u64..text.len() + 1u64 {
@@ -151,31 +151,82 @@ priv fn any_matches(patterns: [str], text: str) -> bool {
     found
 }
 
-/// Whether a `Match` line applies. Only the criteria that depend on the name of the host are
-/// known here; a line with any other doesn't apply.
-priv fn match_applies(args: [str], alias: str, host: str) -> bool {
-    if args.len() == 1u64 {
-        return std.text.ascii_lower_str(args[0u64].clone()) == "all"
+/// What a `Match` line is compared with. The empty `Option`s aren't known.
+priv struct Subject {
+    alias: str
+    host: str
+    user: Option<str>
+    local_user: Option<str>
+    version: Option<str>
+    tag: str
+    /// Whether the file is being read for the second time, which `final` asks for.
+    last: bool
+}
+
+/// Whether a `Match` line applies to a terminal opened in `who`. `exec`, which would run a
+/// command, and `localnetwork` aren't looked at: a line with either doesn't apply.
+priv fn match_applies(args: [str], who: Subject) -> bool {
+    let words: Vec<str> = []
+    for arg in args {
+        // `host=name` is the same as `host name`.
+        let cut: u64 = arg.find("=") ?? arg.len()
+        if words.len() % 2 == 0 && cut < arg.len() {
+            words.push(arg[0..cut].clone())
+            words.push(arg[cut + 1..arg.len()].clone())
+        } else {
+            words.push(arg.clone())
+        }
+        let last: str = std.text.ascii_lower_str(words[words.len() - 1].clone())
+        if words.len() % 2 == 1 && (last == "final" || last == "canonical" || last == "!final" || last == "!canonical") {
+            // These two take no value.
+            words.push("")
+        }
     }
-    let i: u64 = 0u64
-    while i + 1u64 < args.len() {
-        let word: str = std.text.ascii_lower_str(args[i].clone())
+    let i: u64 = 0
+    while i < words.len() {
+        let word: str = std.text.ascii_lower_str(words[i].clone())
+        if word == "all" {
+            return i + 1 == words.len()
+        }
+        if i + 1 >= words.len() {
+            return false
+        }
         let negated: bool = word.starts_with("!")
         let name: str = if negated { word[1u64..word.len()].clone() } else { word }
-        let subject: str = if name == "originalhost" {
-            alias.clone()
+        if name == "final" || name == "canonical" {
+            if who.last == negated {
+                return false
+            }
+            i += 2
+            continue
+        }
+        let subject: Option<str> = if name == "originalhost" {
+            .Some(who.alias.clone())
         } else if name == "host" {
-            std.text.ascii_lower_str(host.clone())
+            .Some(std.text.ascii_lower_str(who.host.clone()))
+        } else if name == "user" {
+            who.user.clone()
+        } else if name == "localuser" {
+            who.local_user.clone()
+        } else if name == "version" {
+            who.version.clone()
+        } else if name == "tagged" {
+            .Some(who.tag.clone())
+        } else if name == "command" {
+            .Some("")
+        } else if name == "sessiontype" {
+            .Some("shell")
         } else {
+            .None
+        }
+        let .Some(text) = move subject else { return false }
+        let patterns: Vec<str> = words[i + 1].split(",")
+        if any_matches(patterns.view_of(), text) == negated {
             return false
         }
-        let patterns: Vec<str> = args[i + 1u64].split(",")
-        if any_matches(patterns.view_of(), subject) == negated {
-            return false
-        }
-        i += 2u64
+        i += 2
     }
-    i == args.len()
+    words.len() > 0
 }
 
 /// What the configuration says about one host; each value is the first one given.
@@ -186,41 +237,61 @@ priv struct Found {
     key: Option<str>
     jump: Option<str>
     forward: Option<bool>
+    tag: Option<str>
+    key_alias: Option<str>
 }
 
-/// Replaces the tokens of `text`: `%%`, and in `values` a letter and what it stands for. `.None`
-/// when it has another token or an environment variable, whose value isn't known here.
-priv fn expand(text: str, values: [(str, str)]) -> Option<str> {
-    if text.contains("$${") {
-        return .None
-    }
+/// Replaces the tokens of `text`: `%%`, a letter of `values` with what it stands for, and
+/// `$${NAME}` with the one of `vars`. `.None` when it has another token or variable, whose value
+/// isn't known here.
+fn expand(text: str, values: [(str, str)], vars: [(str, str)]) -> Option<str> {
     let out: str = ""
-    let parts: Vec<str> = text.split("%")
-    out.push(parts[0u64])
-    let i: u64 = 1u64
-    while i < parts.len() {
-        if parts[i].is_empty() {
-            // `%%`: the text goes on in the next part.
-            if i + 1u64 >= parts.len() {
-                return .None
-            }
-            out.push("%")
-            out.push(parts[i + 1u64])
-            i += 2u64
-            continue
+    let i: u64 = 0
+    while i < text.len() {
+        let from: u64 = i
+        while i < text.len() && text.byte(i) != '%' && !(text.byte(i) == '$' && i + 1 < text.len() && text.byte(i + 1) == '{') {
+            i += 1
+        }
+        out.push(text[from..i])
+        if i >= text.len() {
+            break
         }
         let known: bool = false
-        for value in values {
-            if parts[i].starts_with(value.0) {
-                out.push(value.1)
-                out.push(parts[i][1u64..parts[i].len()])
-                known = true
+        if text.byte(i) == '%' {
+            if i + 1 >= text.len() {
+                return .None
             }
+            if text.byte(i + 1) == '%' {
+                out.push("%")
+                known = true
+            } else {
+                for value in values {
+                    if !known && text[i + 1..text.len()].starts_with(value.0) {
+                        out.push(value.1)
+                        known = true
+                    }
+                }
+            }
+            i += 2
+        } else {
+            let end: u64 = i
+            while end < text.len() && text.byte(end) != '}' {
+                end += 1
+            }
+            if end >= text.len() {
+                return .None
+            }
+            for one in vars {
+                if !known && one.0 == text[i + 2..end] {
+                    out.push(one.1)
+                    known = true
+                }
+            }
+            i = end + 1
         }
         if !known {
             return .None
         }
-        i += 1u64
     }
     .Some(out)
 }
@@ -246,11 +317,16 @@ priv fn port_of(text: str) -> Option<i64> {
 /// The hosts are the names in `Host` lines that aren't patterns. For each, the first value given
 /// for a setting wins, wherever it is: before the first `Host`, in the host's own block or in
 /// one such as `Host *`. Reads `HostName`, `User`, `Port`, `IdentityFile`, `ProxyJump` and
-/// `ForwardAgent`, and `Match` with `all`, `host` and `originalhost`; other `Match` blocks and
-/// `Include` are skipped. `home` stands for `~` and `%d`. A value with a token or a variable that
+/// `ForwardAgent`. `home` stands for `~` and `%d`. A value with a token or a variable that
 /// can't be known here is left out. Ids are left empty: `merge` gives them.
+///
+/// Knows nothing else of this computer and skips `Include`: see `read_ssh_config` for both.
 pub fn parse_ssh_config(text: str, home: str) -> Vec<Session> {
-    let lines: Vec<Directive> = directives(text)
+    hosts_in(directives(text).view_of(), Computer { home: home.clone() })
+}
+
+/// The sessions in the lines of a configuration, those of included files between `{` and `}`.
+fn hosts_in(lines: [Directive], computer: Computer) -> Vec<Session> {
     let out = Vec.new<Session>()
     let seen: Vec<str> = []
     for line in lines {
@@ -269,23 +345,57 @@ pub fn parse_ssh_config(text: str, home: str) -> Vec<Session> {
             }
             if !again {
                 seen.push(alias.clone())
-                out.push(session_for(lines.view_of(), alias, home))
+                out.push(session_for(lines, alias, computer))
             }
         }
     }
     out
 }
 
-priv fn session_for(lines: [Directive], alias: str, home: str) -> Session {
-    let f = Found { host: .None, user: .None, port: .None, key: .None, jump: .None, forward: .None }
+priv fn known_or_none(text: str) -> Option<str> {
+    if text.is_empty() { .None } else { .Some(text.clone()) }
+}
+
+/// Reads all the lines once, filling in what `f` doesn't have yet. True if a line asks for a
+/// second time.
+priv fn read_lines(mut f: Found, lines: [Directive], alias: str, computer: Computer, last: bool) -> bool {
+    let again: bool = false
     let applies: bool = true
+    // For each file being included, whether the line that did applied: nothing in it can if not.
+    let outside: Vec<bool> = []
+    // The second time, names are compared with the one the first gave.
+    let subject: str = if last { expand(f.host ?? "%h", [("h", alias.clone())], []) ?? alias.clone() } else { alias.clone() }
     for line in lines {
         let value: str = line.args[0u64].clone()
-        if line.key == "host" {
-            applies = any_matches(line.args.view_of(), alias)
+        let shut: bool = false
+        for one in outside {
+            if !one {
+                shut = true
+            }
+        }
+        if line.key == "{" {
+            outside.push(applies)
+        } else if line.key == "}" {
+            applies = outside.pop() ?? true
+        } else if line.key == "host" {
+            applies = !shut && any_matches(line.args.view_of(), subject)
         } else if line.key == "match" {
-            let named: str = expand(f.host ?? "%h", [("h", alias.clone())]) ?? alias.clone()
-            applies = match_applies(line.args.view_of(), alias, named)
+            for word in line.args {
+                let plain: str = std.text.ascii_lower_str(word.clone())
+                if plain == "final" || plain == "!final" {
+                    again = true
+                }
+            }
+            let named: str = expand(f.host ?? "%h", [("h", alias.clone())], []) ?? alias.clone()
+            applies = !shut && match_applies(line.args.view_of(), Subject {
+                alias: alias.clone(),
+                host: named,
+                user: match f.user { .Some(user) => .Some(user.clone()), .None => known_or_none(computer.user) },
+                local_user: known_or_none(computer.user),
+                version: known_or_none(computer.version),
+                tag: (f.tag ?? "").clone(),
+                last: last,
+            })
         } else if !applies {
             continue
         } else if line.key == "hostname" && f.host.is_none() {
@@ -303,33 +413,49 @@ priv fn session_for(lines: [Directive], alias: str, home: str) -> Session {
             f.jump = .Some("none")
         } else if line.key == "forwardagent" && f.forward.is_none() {
             f.forward = .Some(std.text.ascii_lower_str(value) == "yes")
+        } else if line.key == "tag" && f.tag.is_none() {
+            f.tag = .Some(value)
+        } else if line.key == "hostkeyalias" && f.key_alias.is_none() {
+            f.key_alias = .Some(value)
         }
+    }
+    again
+}
+
+priv fn session_for(lines: [Directive], alias: str, computer: Computer) -> Session {
+    let f = Found { host: .None, user: .None, port: .None, key: .None, jump: .None, forward: .None, tag: .None, key_alias: .None }
+    if read_lines(mut f, lines, alias, computer, false) {
+        let _ = read_lines(mut f, lines, alias, computer, true)
     }
 
     let s: Session = blank(alias)
     s.folder = "SSH Config"
-    s.host = expand(f.host ?? "%h", [("h", alias.clone())]) ?? alias.clone()
+    s.host = expand(f.host ?? "%h", [("h", alias.clone())], []) ?? alias.clone()
     s.port = f.port ?? 22i64
     s.agent_forwarding = f.forward ?? false
-    let known: Vec<(str, str)> = [
-        ("d", home.clone()), ("h", s.host.clone()), ("n", alias.clone()), ("p", "${s.port}"),
-    ]
-    s.username = expand(f.user ?? "", known.view_of()) ?? ""
-    if !s.username.is_empty() {
-        known.push(("r", s.username.clone()))
+    let known: Vec<(str, str)> = known_here(computer)
+    known.push(("h", s.host.clone()))
+    known.push(("n", alias.clone()))
+    known.push(("k", (f.key_alias ?? alias).clone()))
+    known.push(("p", "${s.port}"))
+    s.username = expand(f.user ?? "", known.view_of(), computer.vars.view_of()) ?? ""
+    let remote: str = if s.username.is_empty() { computer.user.clone() } else { s.username.clone() }
+    if !remote.is_empty() {
+        known.push(("r", remote))
     }
-    let key: str = expand(f.key ?? "", known.view_of()) ?? ""
+    let jump: str = expand(f.jump ?? "", known.view_of(), []) ?? ""
+    if std.text.ascii_lower_str(jump.clone()) != "none" {
+        s.jump_host = jump
+    }
+    known.push(("j", s.jump_host.clone()))
+    let key: str = expand(f.key ?? "", known.view_of(), computer.vars.view_of()) ?? ""
     if std.text.ascii_lower_str(key.clone()) != "none" && !key.is_empty() {
         s.auth_method = "key_file"
         s.key_path = if key.starts_with("~/") || key.starts_with("~\\") {
-            "${home}\\${key[2u64..key.len()].clone().replace("/", "\\")}".clone()
+            "${computer.home}\\${key[2u64..key.len()].clone().replace("/", "\\")}".clone()
         } else {
             key
         }
-    }
-    let jump: str = f.jump ?? ""
-    if std.text.ascii_lower_str(jump.clone()) != "none" {
-        s.jump_host = jump
     }
     s
 }
