@@ -400,3 +400,16 @@ test "local sessions are read and written" {
     assert same(back, s)
     assert ssh_args(s).is_none()
 }
+
+test "put adds a session the first time and changes it the next" {
+    let s = Session { id: "a", name: "A", host: "a.net" }
+    let one: str = put("# mine\n[[sessions]]\nid = \"b\"\nname = \"B\"\nhost = \"b.net\"\nuse_count = 7\n", s)?
+    assert one.starts_with("# mine\n") && one.contains("use_count = 7")
+    assert parse(one)?.len() == 2 && same(parse(one)?[1u64], s)
+    s.host = "a.org"
+    let two: str = put(one, s)?
+    assert parse(two)?.len() == 2 && same(parse(two)?[1u64], s) && two.contains("use_count = 7")
+    s.host = "-x"
+    let refused: bool = try { let _ = put(two, s)?; false } catch { _ => true }
+    assert refused
+}

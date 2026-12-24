@@ -418,6 +418,12 @@ pub fn set_favorite(text: str, id: str, favorite: bool) -> str fails { Invalid }
     checked(text, "${text[0u64..block.start]}$changed${text[block.end..text.len()]}")?
 }
 
+/// `text` with `s` in it: `update` when there is a session with its id, else `append`.
+pub fn put(text: str, s: Session) -> str fails { Invalid } {
+    for have in parse(text)? { if have.id == s.id { return update(text, s)? } }
+    append(text, s)?
+}
+
 /// `text` with the session that has the id of `s` changed to be `s`. What this library doesn't
 /// know about the entry (dates, tags, counters) stays.
 pub fn update(text: str, s: Session) -> str fails { Invalid } {

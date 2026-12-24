@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.0
+
+- `put` adds a session, or updates the one that has its id.
+
 ## 0.10.0
 
 - A jump host can be the name of a saved session, which can have its own: `jump_chain`, `target_in`
