@@ -1,19 +1,33 @@
 # blood-sessions
 
-Saved SSH sessions for [Blood](https://github.com/anomalyco/blood): read a `sessions.toml`
-(the format [ams-term](https://github.com/OWNER/ams-term) writes) and get the arguments that open
-each entry with OpenSSH.
+**Saved SSH sessions for Blood.** Reads a `sessions.toml` (the format [ams-term](https://github.com/msalexms/ams-term) writes) or an OpenSSH `~/.ssh/config`, and gives the `ssh` arguments that open each entry.
 
-```
-Dep { name: "sessions", source: .Git { url: "https://github.com/OWNER/blood-sessions", tag: "v0.9.0" } }
+Requires Blood 0.0.19. Blood is pre-alpha, so expect this library to change with it.
+
+## Install
+
+In your `package.blood`:
+
+```blood
+deps: [
+    Dep { name: "sessions", source: .Git { url: "https://github.com/msalexms/blood-sessions", tag: "v0.9.0" }, caps: [.Fs] }
+]
 ```
 
-```
+Then run `blood pkg lock`.
+
+`.Fs` is only for `ConfigFiles.Disk()`; leave `caps` out if you do not use it.
+
+## Use
+
+```blood
 let list = sessions.parse(text)?
 if sessions.ssh_args(list[0]) is .Some(args) {
     // run `ssh` with `args` inside a PTY
 }
 ```
+
+## API
 
 - `from_address("user@host:port", id)` and `append(text, session)` add a session without
   rewriting the entries already there.
@@ -39,4 +53,12 @@ names. Not covered: `Match exec`, which would run a command just to list hosts, 
 `%C` and `%i`; and tokens that depend on the server in an `Include`.
 `from_address` reads the destinations of ssh(1), except `ssh://` ones with encoded characters.
 
-`blood test` runs the tests. MIT license.
+## Develop
+
+```sh
+blood test
+```
+
+## License
+
+MIT, see [LICENSE](LICENSE).
