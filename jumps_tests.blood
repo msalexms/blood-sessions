@@ -1,0 +1,50 @@
+namespace sessions
+
+priv fn site(id: str, host: str, jump: str) -> Session {
+    let s: Session = from_address("me@${host}", id) ?? Session {}
+    s.jump_host = jump.clone()
+    s
+}
+
+priv fn line(s: Session, list: [Session]) -> str {
+    let out: str = ""
+    for arg in ssh_args_in(s, list) ?? ["none"] {
+        out = if out.is_empty() { arg.clone() } else { "${out} ${arg}" }
+    }
+    out
+}
+
+test "jump hosts can be saved sessions" {
+    let a = site("a", "a.net", "")
+    a.port = 2222i64
+    let b = site("b", "b.net", "a")
+    let c = site("c", "c.net", "b")
+    let list: Vec<Session> = [a.clone(), b.clone(), c.clone()]
+    assert line(b, list.view_of()) == "-p 22 -J me@a.net:2222 -- me@b.net"
+    assert line(c, list.view_of()) == "-p 22 -J me@a.net:2222,me@b.net:22 -- me@c.net"
+    assert line(site("d", "d.net", "root@door:2200"), list.view_of()) == "-p 22 -J root@door:2200 -- me@d.net"
+    assert line(site("d", "d.net", "door"), list.view_of()) == "-p 22 -J me@door:22 -- me@d.net"
+    assert line(site("d", "d.net", "[::1]:2200"), list.view_of()) == "-p 22 -J me@[::1]:2200 -- me@d.net"
+    assert line(site("d", "d.net", "x@one,y@two:3"), list.view_of()) == "-p 22 -J x@one:22,y@two:3 -- me@d.net"
+    assert line(a, list.view_of()) == "-p 2222 -- me@a.net"
+}
+
+test "jumps that go round or could run something are refused" {
+    let a = site("a", "a.net", "b")
+    let b = site("b", "b.net", "a")
+    let list: Vec<Session> = [a.clone(), b.clone()]
+    assert line(a, list.view_of()) == "none"
+    assert line(site("d", "d.net", "-oProxyCommand=calc"), list.view_of()) == "none"
+    let key = site("k", "k.net", "")
+    key.auth_method = "key_file"
+    key.key_path = "C:\\My Keys\\id"
+    let far = site("f", "f.net", "k")
+    let keys: Vec<Session> = [key.clone()]
+    assert line(far, keys.view_of()) == "-p 22 -o ProxyCommand=ssh -i \"C:/My Keys/id\" -p 22 -W [%h]:%p -- me@k.net -- me@f.net"
+    for (host, path) in [("k.net&calc", "id"), ("k.net", "id\" & calc \""), ("k.net", "%TEMP%\\id")] {
+        key.host = host.clone()
+        key.key_path = path.clone()
+        let bad: Vec<Session> = [key.clone()]
+        assert line(far, bad.view_of()) == "none"
+    }
+}

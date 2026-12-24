@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.0
+
+- A jump host can be the name of a saved session, which can have its own: `jump_chain`, `target_in`
+  and `ssh_args_in`.
+- `update` changes a whole entry and keeps what it doesn't know, such as dates.
+- Local sessions: `shell`, `cwd` and `color`, also in the exported file. `parse` returns them too.
+
 ## 0.9.0
 
 - `read_ssh_config` follows `Include`, with wildcards, and knows about this computer: environment

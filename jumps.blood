@@ -1,0 +1,107 @@
+/// Jump hosts, given as addresses or by the name of a saved session.
+namespace sessions
+
+/// The servers `s` goes through, nearest first. A jump host that is the name or id of a saved
+/// session is that session, with its own jumps; any other is an address, whose `id` is empty.
+/// `.None` for a loop, more than three hops or something that isn't an address.
+pub fn jump_chain(s: Session, list: [Session]) -> Option<Vec<Session>> {
+    let out = Vec.new<Session>()
+    let seen: Vec<str> = [s.id.clone()]
+    let spec: str = s.jump_host.trim().clone()
+    let user: str = s.username.clone()
+    while !spec.is_empty() {
+        // `a,b` goes through `a` first: read it from its end.
+        let comma: u64 = spec.rfind(",") ?? spec.len()
+        let before: str = if comma < spec.len() { spec[0..comma].trim().clone() } else { "" }
+        let last: str = if comma < spec.len() { spec[comma + 1..spec.len()].trim().clone() } else { spec.clone() }
+        let hop: Option<Session> = saved_hop(last, list)
+        if hop is .None {
+            if from_address(last, "") is .Some(address) {
+                let found: Session = address.clone()
+                if found.username.is_empty() { found.username = user.clone() }
+                hop = .Some(found)
+            }
+        }
+        let .Some(next) = move hop else { return .None }
+        if next.protocol != "ssh" || out.len() == 3 {
+            return .None
+        }
+        if !next.id.is_empty() {
+            for id in seen {
+                if id == next.id { return .None }
+            }
+            seen.push(next.id.clone())
+        }
+        spec = if before.is_empty() { next.jump_host.trim().clone() } else { before }
+        user = next.username.clone()
+        let longer: Vec<Session> = [move next]
+        for hop in out { longer.push(hop.clone()) }
+        out = move longer
+    }
+    .Some(move out)
+}
+
+priv fn saved_hop(name: str, list: [Session]) -> Option<Session> {
+    for s in list {
+        if s.protocol == "ssh" && (s.id == name || std.text.ascii_lower_str(s.name) == std.text.ascii_lower_str(name)) {
+            return .Some(s.clone())
+        }
+    }
+    .None
+}
+
+/// Like `target`, with the jump hosts that are names of sessions in `list` turned into addresses.
+/// `.None` also when the jumps can't be followed. One jump with its own key uses that key.
+pub fn target_in(s: Session, list: [Session]) -> Option<Target> {
+    if s.jump_host.trim().is_empty() {
+        return target(s)
+    }
+    let .Some(hops) = jump_chain(s, list) else { return .None }
+    let spec: str = ""
+    for hop in hops {
+        if !is_plain(hop.username) || !is_plain(hop.host) || hop.host.is_empty() || hop.port < 1i64 || hop.port > 65535i64 {
+            return .None
+        }
+        let host: str = if hop.host.contains(":") { "[${hop.host}]" } else { hop.host.clone() }
+        let who: str = if hop.username.is_empty() { host } else { "${hop.username}@${host}" }
+        spec = if spec.is_empty() { "${who}:${hop.port}" } else { "${spec},${who}:${hop.port}" }
+    }
+    let direct: Session = s.clone()
+    direct.jump_host = ""
+    let .Some(found) = target(direct) else { return .None }
+    let Target { options, destination } = move found
+    let key: str = if hops.len() == 1 && hops[0].auth_method == "key_file" { hops[0].key_path.clone() } else { "" }
+    if key.is_empty() {
+        options.push("-J")
+        options.push(spec)
+    } else {
+        // `-J` can't be given a key. `ssh` runs this line through the command interpreter.
+        for bad in ["\"", "%", "'", "`", "$$", "&", "|", "<", ">", "^", "\n"] {
+            if key.contains(bad) { return .None }
+        }
+        let hop: Session = hops[0].clone()
+        let who: str = if hop.username.is_empty() { hop.host.clone() } else { "${hop.username}@${hop.host}" }
+        options.push("-o")
+        options.push("ProxyCommand=ssh -i \"${key.replace("\\", "/")}\" -p ${hop.port} -W [%h]:%p -- ${who}")
+    }
+    .Some(Target { options: move options, destination })
+}
+
+/// Letters, digits and what names and addresses need: nothing a command line could act on.
+priv fn is_plain(text: str) -> bool {
+    if text.starts_with("-") {
+        return false
+    }
+    for b in std.bytes.of_str(text) {
+        let ok: bool = (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+            || b == 45u8 || b == 46u8 || b == 95u8 || b == 58u8 || b == 64u8 || b >= 128u8
+        if !ok { return false }
+    }
+    true
+}
+
+/// `ssh_args` for a session among the others: see `target_in`.
+pub fn ssh_args_in(s: Session, list: [Session]) -> Option<Vec<str>> {
+    let .Some(t) = target_in(s, list) else { return .None }
+    .Some(command_line(s, move t))
+}

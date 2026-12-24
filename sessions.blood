@@ -3,23 +3,28 @@
 namespace sessions
 
 pub struct Session {
-    id: str
-    name: str
-    folder: str
+    id: str = ""
+    name: str = ""
+    folder: str = ""
     /// `"ssh"` or `"local"`.
-    protocol: str
-    host: str
-    port: i64
-    username: str
+    protocol: str = "ssh"
+    host: str = ""
+    port: i64 = 22i64
+    username: str = ""
     /// `"auto"`, `"password"`, `"key_file"` or `"agent"`.
-    auth_method: str
-    key_path: str
+    auth_method: str = "auto"
+    key_path: str = ""
     /// A `known_hosts` file only for this session; empty for the user's own.
-    known_hosts: str
-    jump_host: str
-    agent_forwarding: bool
-    startup_command: str
-    favorite: bool
+    known_hosts: str = ""
+    jump_host: str = ""
+    agent_forwarding: bool = false
+    startup_command: str = ""
+    favorite: bool = false
+    /// For a local session, the shell's id (`powershell`, `cmd`, `wsl:Ubuntu`) and its folder.
+    shell: str = ""
+    cwd: str = ""
+    /// Label colour: 0 for none, 1 to 6 for red, orange, yellow, green, blue and purple.
+    color: i64 = 0i64
 }
 
 @derive(std.Show)
@@ -36,7 +41,8 @@ pub fn parse(text: str) -> Vec<Session> fails { Invalid } {
     for item in items {
         let name = item.get_str("name") ?? ""
         let host = item.get_str("host") ?? ""
-        if name.is_empty() || host.is_empty() {
+        let protocol = item.get_str("protocol") ?? "ssh"
+        if name.is_empty() || (host.is_empty() && protocol != "local") {
             continue
         }
         out.push(Session {
@@ -44,7 +50,7 @@ pub fn parse(text: str) -> Vec<Session> fails { Invalid } {
             host,
             id: item.get_str("id") ?? "",
             folder: item.get_str("folder") ?? "",
-            protocol: item.get_str("protocol") ?? "ssh",
+            protocol,
             port: item.get_int("port") ?? 22i64,
             username: item.get_str("username") ?? "",
             auth_method: item.get_str("auth_method") ?? "auto",
@@ -54,6 +60,9 @@ pub fn parse(text: str) -> Vec<Session> fails { Invalid } {
             agent_forwarding: item.get_bool("agent_forwarding") ?? false,
             startup_command: item.get_str("startup_command") ?? "",
             favorite: item.get_bool("favorite") ?? false,
+            shell: item.get_str("shell") ?? "",
+            cwd: item.get_str("cwd") ?? "",
+            color: item.get_int("color") ?? 0i64,
         })
     }
     out
@@ -104,6 +113,10 @@ pub fn target(s: Session) -> Option<Target> {
 /// assumes a POSIX shell on the other side.
 pub fn ssh_args(s: Session) -> Option<Vec<str>> {
     let .Some(t) = target(s) else { return .None }
+    .Some(command_line(s, move t))
+}
+
+fn command_line(s: Session, move t: Target) -> Vec<str> {
     let Target { options, destination } = move t
     let out: Vec<str> = move options
     if s.agent_forwarding {
@@ -117,7 +130,7 @@ pub fn ssh_args(s: Session) -> Option<Vec<str>> {
     if !s.startup_command.is_empty() {
         out.push("${s.startup_command}; exec $$SHELL -l")
     }
-    .Some(move out)
+    out
 }
 
 /// Reads `user@host:port` (user and port optional) as a new SSH session named after it, or
@@ -229,6 +242,9 @@ pub fn append(text: str, s: Session) -> str fails { Invalid } {
     if !s.startup_command.is_empty() { push_field(mut out, "startup_command", s.startup_command) }
     if s.agent_forwarding { out.push_str("agent_forwarding = true\n") }
     if s.favorite { out.push_str("favorite = true\n") }
+    if !s.shell.is_empty() { push_field(mut out, "shell", s.shell) }
+    if !s.cwd.is_empty() { push_field(mut out, "cwd", s.cwd) }
+    if s.color != 0i64 { out.push_str("color = ${s.color}\n") }
     let result: str = std.text.from_utf8_lossy(out.view_of())
     if parse(result)?.len() != before + 1u64 {
         fail Invalid { message: "the new entry would not read back" }
@@ -400,4 +416,71 @@ pub fn set_favorite(text: str, id: str, favorite: bool) -> str fails { Invalid }
     let block: Block = block_of(text, id)?
     let changed: str = with_line(text[block.start..block.end].clone(), "favorite", if favorite { "true" } else { "false" })
     checked(text, "${text[0u64..block.start]}$changed${text[block.end..text.len()]}")?
+}
+
+/// `text` with the session that has the id of `s` changed to be `s`. What this library doesn't
+/// know about the entry (dates, tags, counters) stays.
+pub fn update(text: str, s: Session) -> str fails { Invalid } {
+    if s.name.is_empty() {
+        fail Invalid { message: "a session needs a name" }
+    }
+    let direct: Session = s.clone()
+    direct.jump_host = ""
+    if s.protocol == "ssh" && target(direct).is_none() {
+        fail Invalid { message: "not an SSH address" }
+    }
+    let block: Block = block_of(text, s.id)?
+    let changed: str = text[block.start..block.end].clone()
+    changed = with_line(changed, "name", quoted(s.name))
+    changed = with_line(changed, "port", "${s.port}")
+    for (key, value, usual) in [
+        ("host", s.host.clone(), ""), ("username", s.username.clone(), ""), ("protocol", s.protocol.clone(), "ssh"),
+        ("auth_method", s.auth_method.clone(), "auto"), ("folder", s.folder.clone(), ""), ("key_path", s.key_path.clone(), ""),
+        ("known_hosts", s.known_hosts.clone(), ""), ("jump_host", s.jump_host.clone(), ""),
+        ("startup_command", s.startup_command.clone(), ""), ("shell", s.shell.clone(), ""), ("cwd", s.cwd.clone(), ""),
+    ] {
+        changed = if value == usual { without_line(changed, key) } else { with_line(changed, key, quoted(value)) }
+    }
+    for (key, value) in [("agent_forwarding", s.agent_forwarding), ("favorite", s.favorite)] {
+        changed = if value { with_line(changed, key, "true") } else { without_line(changed, key) }
+    }
+    changed = if s.color == 0i64 { without_line(changed, "color") } else { with_line(changed, "color", "${s.color}") }
+    let result: str = checked(text, "${text[0u64..block.start]}$changed${text[block.end..text.len()]}")?
+    for back in parse(result)? {
+        if back.id == s.id && !same(back, s) {
+            fail Invalid { message: "the change would not read back" }
+        }
+    }
+    result
+}
+
+priv fn same(a: Session, b: Session) -> bool {
+    a.name == b.name && a.host == b.host && a.port == b.port && a.username == b.username && a.protocol == b.protocol
+        && a.auth_method == b.auth_method && a.folder == b.folder && a.key_path == b.key_path
+        && a.known_hosts == b.known_hosts && a.jump_host == b.jump_host && a.startup_command == b.startup_command
+        && a.shell == b.shell && a.cwd == b.cwd && a.agent_forwarding == b.agent_forwarding
+        && a.favorite == b.favorite && a.color == b.color
+}
+
+/// `block` without the line that sets `key`.
+priv fn without_line(block: str, key: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let in_sub: bool = false
+    let line_start: u64 = 0u64
+    for i in 0u64..block.len() + 1u64 {
+        if i < block.len() && block.byte(i) != '\n' {
+            continue
+        }
+        let end: u64 = if i < block.len() { i + 1u64 } else { i }
+        let line: str = block[line_start..end].clone()
+        let trimmed: str = line.trim().clone()
+        if trimmed.starts_with("[") && !trimmed.starts_with("[[sessions]]") {
+            in_sub = true
+        }
+        if in_sub || !trimmed.starts_with(key) || !trimmed[key.len()..trimmed.len()].trim().starts_with("=") {
+            out.push_str(line)
+        }
+        line_start = end
+    }
+    std.text.from_utf8_lossy(out.view_of())
 }

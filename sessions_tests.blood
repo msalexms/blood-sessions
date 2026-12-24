@@ -363,3 +363,40 @@ test "addresses: IPv6 and ssh URIs" {
         assert from_address(bad, "i").is_none()
     }
 }
+
+test "update changes every field and keeps what it doesn't know" {
+    let text = "# mine\n[[sessions]]\nid = \"a\"\nname = \"A\"\nhost = \"a.net\"\nport = 22\nkey_path = \"k\"\ncreated_at = \"2026-01-01T00:00:00Z\"\nuse_count = 7\n\n[[sessions]]\nid = \"b\"\nname = \"B\"\nhost = \"b.net\"\n"
+    let s: Session = parse(text)?[0u64].clone()
+    s.name = "A \"two\""
+    s.port = 2222i64
+    s.username = "root"
+    s.key_path = ""
+    s.auth_method = "password"
+    s.jump_host = "B"
+    s.color = 3i64
+    s.agent_forwarding = true
+    let out: str = update(text, s)?
+    let back: Session = parse(out)?[0u64].clone()
+    assert same(back, s)
+    assert out.starts_with("# mine\n") && out.contains("use_count = 7") && out.contains("created_at") && !out.contains("key_path")
+    assert parse(out)?[1u64].host == "b.net"
+    // Back to the defaults, the lines go.
+    s.color = 0i64
+    s.agent_forwarding = false
+    s.auth_method = "auto"
+    let plain: str = update(out, s)?
+    assert !plain.contains("color") && !plain.contains("agent_forwarding") && !plain.contains("auth_method")
+    s.host = "-x"
+    let refused: bool = try { let _ = update(plain, s)?; false } catch { _ => true }
+    assert refused
+}
+
+test "local sessions are read and written" {
+    let s = Session { id: "l", name: "Ubuntu", protocol: "local", shell: "wsl:Ubuntu", cwd: "C:\\src", color: 2i64 }
+    let text: str = append("", s)?
+    assert same(parse(text)?[0u64], s)
+    let back: Session = from_json(to_json([s.clone()]))?[0u64].clone()
+    back.id = "l"
+    assert same(back, s)
+    assert ssh_args(s).is_none()
+}

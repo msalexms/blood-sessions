@@ -479,8 +479,11 @@ pub fn to_json(list: [Session]) -> str {
         out.push_str(",\n      \"key_path\": ${json_optional(s.key_path)}")
         out.push_str(",\n      \"jump_host\": ${json_optional(s.jump_host)}")
         out.push_str(",\n      \"agent_forwarding\": ${s.agent_forwarding}")
+        out.push_str(",\n      \"shell\": ${json_optional(s.shell)}")
+        out.push_str(",\n      \"cwd\": ${json_optional(s.cwd)}")
         out.push_str(",\n      \"startup_command\": ${json_optional(s.startup_command)}")
-        out.push_str(",\n      \"favorite\": ${s.favorite}\n    }")
+        out.push_str(",\n      \"favorite\": ${s.favorite}")
+        out.push_str(",\n      \"color\": ${s.color}\n    }")
     }
     out.push_str("\n  ]\n}\n")
     std.text.from_utf8_lossy(out.view_of())
@@ -521,11 +524,14 @@ priv fn read_items(mut out: Vec<Session>, items: [std.json.Value]) {
     for item in items {
         let s: Session = blank(json_text(item, "name", ""))
         s.host = json_text(item, "host", "")
-        if s.name.is_empty() || s.host.is_empty() {
+        s.protocol = json_text(item, "protocol", "ssh")
+        if s.name.is_empty() || (s.host.is_empty() && s.protocol != "local") {
             continue
         }
         s.folder = json_text(item, "folder", "")
-        s.protocol = json_text(item, "protocol", "ssh")
+        s.shell = json_text(item, "shell", "")
+        s.cwd = json_text(item, "cwd", "")
+        if item.get_view("color") is .Some(color) { s.color = std.num.min(color.as_u64() ?? 0u64, 6u64).to_i64() }
         s.username = json_text(item, "username", "")
         s.auth_method = json_text(item, "auth_method", "auto")
         s.key_path = json_text(item, "key_path", "")
@@ -576,12 +582,14 @@ pub fn merge(text: str, found: [Session], id_prefix: str) -> Merged fails { Inva
     let added: u64 = 0u64
     let next: u64 = 1u64
     for s in found {
-        if target(s).is_none() {
+        let direct: Session = s.clone()
+        direct.jump_host = ""
+        if s.protocol != "local" && (target(direct).is_none() || s.jump_host.starts_with("-")) {
             continue
         }
         let taken: bool = false
         for other in have {
-            let same_place: bool = same_word(other.host, s.host) && other.port == s.port && other.username == s.username
+            let same_place: bool = s.protocol != "local" && same_word(other.host, s.host) && other.port == s.port && other.username == s.username
             if same_word(other.name, s.name) || same_place {
                 taken = true
             }
