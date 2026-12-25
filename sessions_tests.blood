@@ -161,6 +161,8 @@ host = "b"
     assert parse(set_favorite(text, "a", true)?)?[0u64].favorite
     let used: str = mark_used(mark_used(text, "a", "2026-12-24T10:00:00Z")?, "a", "2026-12-25T09:30:00Z")?
     assert parse(used)?[0u64].last_used == "2026-12-25T09:30:00Z" && parse(used)?[0u64].use_count == 2i64
+    let copied: Session = parse(append("", parse(used)?[0u64])?)?[0u64].clone()
+    assert copied.last_used == "2026-12-25T09:30:00Z" && copied.use_count == 2i64
     let missing = try { rename(text, "zzz", "n")?; false } catch { Invalid { .. } => true }
     assert missing
 }

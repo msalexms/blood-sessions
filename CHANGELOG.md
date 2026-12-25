@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.12.1
+
+- An `IdentityFile` with `~` gives a path that is right on Linux too.
+- `append` and `put` keep `last_used` and `use_count` of a new session.
+
 ## 0.12.0
 
 - `Session` has `last_used` and `use_count`, and `mark_used` notes that one was opened.

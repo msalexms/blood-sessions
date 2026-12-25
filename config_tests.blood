@@ -99,6 +99,7 @@ test "tokens and variables of this computer" {
     assert with_lines(" IdentityFile $${KEYS}/%u_%L_%l_%%_%k\n") == "@a:22 /keys/ana_pc_pc.lan_%_a"
     assert with_lines(" HostKeyAlias z\n ProxyJump j\n IdentityFile /%k%j%r\n") == "@a:22 /zjana j"
     assert with_lines(" IdentityFile $${NOPE}/x\n") == "@a:22"
+    assert with_lines(" IdentityFile ~/.ssh/k\n") == "@a:22 /h/.ssh/k"
     // What a variable holds is not expanded again.
     assert with_lines(" IdentityFile /$${ODD}\n") == "@a:22 /%h"
     assert parse_ssh_config("Host a\n IdentityFile /%u\n", "/h")[0].key_path == ""

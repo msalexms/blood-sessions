@@ -25,7 +25,7 @@ In your `package.blood`:
 
 ```blood
 deps: [
-    Dep { name: "sessions", source: .Git { url: "https://github.com/msalexms/blood-sessions", tag: "v0.12.0" }, caps: [.Fs] }
+    Dep { name: "sessions", source: .Git { url: "https://github.com/msalexms/blood-sessions", tag: "v0.12.1" }, caps: [.Fs] }
 ]
 ```
 
@@ -100,7 +100,7 @@ the terminal.
 
 ## Platforms
 
-Windows and Linux; CI runs the tests on Linux. See the first limit for `~` in key paths.
+Windows and Linux; CI runs the tests on Linux.
 
 ## Standards
 
@@ -114,8 +114,6 @@ names. Not covered: `Match exec`, which would run a command just to list hosts, 
 
 ## Limits
 
-- An `IdentityFile` that starts with `~` comes out with `\` separators, which is right only on Windows.
-- `append`, and so `put` of a new session, does not write `last_used` or `use_count`.
 - Editing an entry needs an `id` that no other entry has.
 - A `startup_command` assumes a POSIX shell on the server.
 

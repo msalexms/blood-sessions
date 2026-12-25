@@ -251,6 +251,8 @@ pub fn append(text: str, s: Session) -> str fails { Invalid } {
     if !s.shell.is_empty() { push_field(mut out, "shell", s.shell) }
     if !s.cwd.is_empty() { push_field(mut out, "cwd", s.cwd) }
     if s.color != 0i64 { out.push_str("color = ${s.color}\n") }
+    if !s.last_used.is_empty() { push_field(mut out, "last_used", s.last_used) }
+    if s.use_count != 0i64 { out.push_str("use_count = ${s.use_count}\n") }
     let result: str = std.text.from_utf8_lossy(out.view_of())
     if parse(result)?.len() != before + 1u64 {
         fail Invalid { message: "the new entry would not read back" }

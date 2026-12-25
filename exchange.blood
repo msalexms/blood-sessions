@@ -452,7 +452,9 @@ priv fn session_for(lines: [Directive], alias: str, computer: Computer) -> Sessi
     if std.text.ascii_lower_str(key.clone()) != "none" && !key.is_empty() {
         s.auth_method = "key_file"
         s.key_path = if key.starts_with("~/") || key.starts_with("~\\") {
-            "${computer.home}\\${key[2u64..key.len()].clone().replace("/", "\\")}".clone()
+            let rest: str = key[2u64..key.len()].clone()
+            // A Windows home has a letter or a share before it.
+            if computer.home.contains("\\") { "${computer.home}\\${rest.replace("/", "\\")}" } else { "${computer.home}/$rest" }
         } else {
             key
         }
