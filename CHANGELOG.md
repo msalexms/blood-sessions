@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.0
+
+- `folders`, `add_folder` and `rename_folder`: folders that can be empty.
+- `parse_mobaxterm` reads the SSH bookmarks of MobaXterm.
+- `Session` has `x11_forwarding`. It is neither exported nor imported.
+
 ## 0.12.1
 
 - An `IdentityFile` with `~` gives a path that is right on Linux too.

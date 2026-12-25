@@ -1,0 +1,148 @@
+/// The folders of the saved sessions. One with sessions exists because they name it; an empty one, because
+/// it is in the list `folders` at the start of `sessions.toml`.
+namespace sessions
+
+pub struct Folder {
+    name: str
+    /// How many sessions it has.
+    count: u64
+}
+
+/// The folders of `text` by name, the empty ones too.
+pub fn folders(text: str) -> Vec<Folder> fails { Invalid } {
+    let out: Vec<Folder> = []
+    for name in listed(text)? { note(mut out, name, 0u64) }
+    for s in parse(text)? { if !s.folder.trim().is_empty() { note(mut out, s.folder.trim(), 1u64) } }
+    // Few and nearly in order: by insertion.
+    for i in 1u64..out.len() {
+        let j: u64 = i
+        while j > 0u64 && out[j].name < out[j - 1u64].name {
+            let above: Folder = out[j - 1u64].clone()
+            out[j - 1u64] = out[j].clone()
+            out[j] = above
+            j -= 1u64
+        }
+    }
+    out
+}
+
+priv fn note(mut list: Vec<Folder>, name: str, more: u64) {
+    for i in 0u64..list.len() {
+        if list[i].name == name {
+            list[i].count += more
+            return
+        }
+    }
+    list.push(Folder { name: name.clone(), count: more })
+}
+
+priv fn listed(text: str) -> Vec<str> fails { Invalid } {
+    let doc = try { toml.parse(text)? } catch { toml.Error { msg, .. } => fail Invalid { message: msg.clone() } }
+    let out: Vec<str> = []
+    let .Some(value) = doc.get("folders") else { return out }
+    match value {
+        .Array(items) => for one in items { if one is .Str(s) && !s.trim().is_empty() { out.push(s.trim().clone()) } },
+        _ => {}
+    }
+    out
+}
+
+/// `text` with an empty folder more. Everything else stays as it was.
+pub fn add_folder(text: str, name: str) -> str fails { Invalid } {
+    let clean: str = name.trim().clone()
+    if clean.is_empty() { fail Invalid { message: "A folder needs a name" } }
+    for f in folders(text)? { if f.name == clean { fail Invalid { message: "There is already a folder named '$clean'" } } }
+    let names: Vec<str> = listed(text)?
+    names.push(clean)
+    with_folders(text, names)?
+}
+
+pub struct Moved {
+    text: str
+    /// How many sessions changed.
+    count: u64
+}
+
+/// `text` with a folder renamed. With `to` empty it is removed, and its sessions are left in none.
+pub fn rename_folder(text: str, from: str, to: str) -> Moved fails { Invalid } {
+    let old: str = from.trim().clone()
+    let new: str = to.trim().clone()
+    let there: bool = false
+    for f in folders(text)? {
+        if f.name == new { fail Invalid { message: "There is already a folder named '$new'" } }
+        if f.name == old { there = true }
+    }
+    if old.is_empty() || !there { fail Invalid { message: "There is no folder named '$old'" } }
+    let result: str = text.clone()
+    let count: u64 = 0u64
+    for s in parse(text)? {
+        if s.folder.trim() != old { continue }
+        let block: Block = block_of(result, s.id)?
+        let part: str = result[block.start..block.end].clone()
+        part = if new.is_empty() { without_line(part, "folder") } else { with_line(part, "folder", quoted(new)) }
+        result = checked(result, "${result[0u64..block.start]}$part${result[block.end..result.len()]}")?
+        count += 1u64
+    }
+    let names: Vec<str> = []
+    for name in listed(text)? { if name != old { names.push(name.clone()) } }
+    if count == 0u64 && !new.is_empty() { names.push(new) }
+    Moved { text: with_folders(result, names)?, count }
+}
+
+/// `text` with `names` as its list of folders, which goes before the first table.
+priv fn with_folders(text: str, names: [str]) -> str fails { Invalid } {
+    let had: bool = !listed(text)?.is_empty()
+    if names.len == 0u64 && !had { return text.clone() }
+    let list: str = "folders = ["
+    for i in 0u64..names.len {
+        if i > 0u64 { list.push(", ") }
+        list.push(quoted(names[i]))
+    }
+    list.push("]\n")
+    if names.len == 0u64 { list = "" }
+    // Where the list is now: from its line to the bracket that closes it, which may be lines below.
+    let start: u64 = 0u64
+    let end: u64 = 0u64
+    let line_start: u64 = 0u64
+    let i: u64 = 0u64
+    while i < text.len() {
+        while i < text.len() && text.byte(i) != '\n' { i += 1u64 }
+        let line: str = text[line_start..i].trim().clone()
+        if line.starts_with("[") { break }
+        if line.starts_with("folders") && line[7u64..line.len()].trim().starts_with("=") {
+            start = line_start
+            end = after_array(text, line_start)
+            break
+        }
+        i += 1u64
+        line_start = i
+    }
+    let rest: str = text[end..text.len()].clone()
+    let gap: str = if end == 0u64 && !list.is_empty() && !rest.is_empty() && !rest.starts_with("\n") { "\n" } else { "" }
+    let result: str = checked(text, "${text[0u64..start]}$list$gap$rest")?
+    let back: Vec<str> = listed(result)?
+    if back.len() != names.len { fail Invalid { message: "the change would not read back" } }
+    for k in 0u64..back.len() { if back[k] != names[k] { fail Invalid { message: "the change would not read back" } } }
+    result
+}
+
+/// The start of the line after the array that opens after `from`, past the strings in it.
+priv fn after_array(text: str, from: u64) -> u64 {
+    let quote: u8 = 0u8
+    let i: u64 = from
+    while i < text.len() {
+        let c: u8 = text.byte(i)
+        if quote == '"' && c == '\\' {
+            i += 1u64
+        } else if quote != 0u8 {
+            if c == quote { quote = 0u8 }
+        } else if c == '"' || c == '\'' {
+            quote = c
+        } else if c == ']' {
+            while i < text.len() && text.byte(i) != '\n' { i += 1u64 }
+            return std.num.min(i + 1u64, text.len())
+        }
+        i += 1u64
+    }
+    text.len()
+}

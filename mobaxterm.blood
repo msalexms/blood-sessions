@@ -1,0 +1,134 @@
+namespace sessions
+
+pub struct Bookmarks {
+    sessions: Vec<Session>
+    /// Those of other protocols and those that are wrong.
+    skipped: u64
+}
+
+/// The SSH bookmarks of MobaXterm, from a `.mxtsessions` file or its `MobaXterm.ini`: name, folder, host,
+/// port and user. Nothing else is taken, neither passwords nor commands. The sessions have no id: `merge`
+/// gives them one. The file can be in UTF-8, UTF-16 with its mark, or Windows-1252.
+pub fn parse_mobaxterm(file: [u8]) -> Bookmarks fails { Invalid } {
+    let text: str = moba_text(file)?
+    let out: Vec<Session> = []
+    let skipped: u64 = 0u64
+    let inside: bool = false
+    let folder: str = ""
+    for raw in text.split("\n") {
+        let line: str = raw.trim().clone()
+        if line.starts_with("[") && line.ends_with("]") {
+            inside = is_bookmarks(std.text.ascii_lower_str(line[1u64..line.len() - 1u64].clone()))
+            folder = ""
+            continue
+        }
+        if !inside || line.starts_with(";") { continue }
+        let equals: u64 = std.text.find_byte_in(line, 0u64, line.len(), '=')
+        if equals == line.len() { continue }
+        let name: str = line[0u64..equals].trim().clone()
+        let value: str = line[equals + 1u64..line.len()].trim().clone()
+        let key: str = std.text.ascii_lower_str(name.clone())
+        if key == "subrep" {
+            folder = no_slashes(value.replace("\\", "/"))
+            continue
+        }
+        if key == "imgnum" || value.is_empty() { continue }
+        if moba_bookmark(name, value) is .Some(found) {
+            let s: Session = found.clone()
+            s.folder = folder.clone()
+            out.push(s)
+        } else {
+            skipped += 1u64
+        }
+    }
+    if out.is_empty() { fail Invalid { message: "No valid SSH bookmarks found in this MobaXterm file ($skipped skipped)" } }
+    Bookmarks { sessions: out, skipped }
+}
+
+/// `bookmarks` or `bookmarks_12`.
+priv fn is_bookmarks(section: str) -> bool {
+    if section == "bookmarks" { return true }
+    if !section.starts_with("bookmarks_") || section.len() == 10u64 { return false }
+    for i in 10u64..section.len() { if section.byte(i) < '0' || section.byte(i) > '9' { return false } }
+    true
+}
+
+priv fn no_slashes(path: str) -> str {
+    let a: u64 = 0u64
+    let b: u64 = path.len()
+    while a < b && path.byte(a) == '/' { a += 1u64 }
+    while b > a && path.byte(b - 1u64) == '/' { b -= 1u64 }
+    path[a..b].clone()
+}
+
+/// `#icon#protocol%host%port%user%...#terminal options`, where protocol 0 is SSH.
+priv fn moba_bookmark(name: str, value: str) -> Option<Session> {
+    if name.is_empty() || !value.starts_with("#") { return .None }
+    let icon: u64 = std.text.find_byte_in(value, 1u64, value.len(), '#')
+    if icon == value.len() { return .None }
+    let end: u64 = std.text.find_byte_in(value, icon + 1u64, value.len(), '#')
+    let fields: Vec<str> = []
+    let data: str = value[icon + 1u64..end].clone()
+    for f in data.split("%") { fields.push(f.trim().clone()) }
+    if fields.len() < 3u64 || fields[0] != "0" { return .None }
+    let port: i64 = 22i64
+    if !fields[2].is_empty() {
+        if fields[2].len() > 5u64 { return .None }
+        port = 0i64
+        for b in std.bytes.of_str(fields[2]) {
+            if b < '0' || b > '9' { return .None }
+            port = port * 10i64 + (b - '0').to_i64()
+        }
+    }
+    let user: str = if fields.len() > 3u64 { fields[3].clone() } else { "" }
+    if port < 1i64 || port > 65535i64 || fields[1].is_empty() || !is_clean(fields[1], true) || !is_clean(user, false) { return .None }
+    let s: Session = blank(name)
+    s.host = fields[1].clone()
+    s.port = port
+    s.username = user
+    .Some(s)
+}
+
+/// Without control characters nor, for a `host`, spaces.
+priv fn is_clean(text: str, host: bool) -> bool {
+    for b in std.bytes.of_str(text) { if b < 32u8 || b == 127u8 || (host && b == ' ') { return false } }
+    true
+}
+
+priv fn moba_text(file: [u8]) -> str fails { Invalid } {
+    if file.len >= 2u64 && ((file[0] == 255u8 && file[1] == 254u8) || (file[0] == 254u8 && file[1] == 255u8)) {
+        if file.len % 2u64 != 0u64 { fail Invalid { message: "Truncated UTF-16 bookmarks file" } }
+        return from_utf16(file[2u64..file.len], file[0] == 255u8)?
+    }
+    let plain: [u8] = if file.len >= 3u64 && file[0] == 239u8 && file[1] == 187u8 && file[2] == 191u8 { file[3u64..file.len] } else { file }
+    try { std.text.from_utf8_slice(plain)? } catch { _ => from_1252(plain) }
+}
+
+priv fn from_utf16(bytes: [u8], little: bool) -> str fails { Invalid } {
+    let out: str = ""
+    let high: u32 = 0u32
+    for i in 0u64..bytes.len / 2u64 {
+        let a: u32 = bytes[i * 2u64].to_u32()
+        let b: u32 = bytes[i * 2u64 + 1u64].to_u32()
+        let unit: u32 = if little { a | (b << 8u32) } else { (a << 8u32) | b }
+        let is_low: bool = unit >= 0xDC00u32 && unit < 0xE000u32
+        if is_low != (high != 0u32) { fail Invalid { message: "Invalid UTF-16 in the bookmarks file" } }
+        if is_low {
+            std.text.push_scalar(mut out, 0x10000u32 + ((high - 0xD800u32) << 10u32) + (unit - 0xDC00u32))
+            high = 0u32
+        } else if unit >= 0xD800u32 && unit < 0xDC00u32 {
+            high = unit
+        } else {
+            std.text.push_scalar(mut out, unit)
+        }
+    }
+    if high != 0u32 { fail Invalid { message: "Invalid UTF-16 in the bookmarks file" } }
+    out
+}
+
+/// Older exports of Western Windows.
+priv fn from_1252(bytes: [u8]) -> str {
+    let out: str = ""
+    for i in 0u64..bytes.len { std.text.push_char(mut out, std.text.windows_1252_char(bytes[i])) }
+    out
+}

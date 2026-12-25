@@ -1,0 +1,72 @@
+namespace sessions
+
+priv const ONE: str = "# mine\n[[sessions]]\nid = \"a\"\nname = \"db\"\nhost = \"10.0.0.5\"\nport = 22\nusername = \"me\"\nfolder = \"Prod\"\ntags = [\"x\"]\n"
+
+priv fn names(text: str) -> str fails { Invalid } {
+    let out: str = ""
+    for f in folders(text)? { out.push("${f.name}:${f.count} ") }
+    out
+}
+
+priv fn said(text: str, name: str) -> str { try { add_folder(text, name)? } catch { Invalid { message } => message.clone() } }
+
+test "folders can be empty, renamed and removed" {
+    assert names(ONE)? == "Prod:1 "
+    let text = add_folder(ONE, " Lab ")?
+    assert text == "folders = [\"Lab\"]\n\n$ONE" && names(text)? == "Lab:0 Prod:1 "
+    assert said(text, "Prod") == "There is already a folder named 'Prod'" && said(text, " ") == "A folder needs a name"
+    let west = rename_folder(text, "Prod", "West")?
+    assert west.count == 1u64 && west.text.contains("folder = \"West\"\ntags = [\"x\"]\n")
+    let lab = rename_folder(west.text, "Lab", "Test")?
+    assert lab.count == 0u64 && names(lab.text)? == "Test:0 West:1 "
+    assert try { let _ = rename_folder(lab.text, "West", "Test")?; false } catch { Invalid { .. } => true }
+    assert try { let _ = rename_folder(lab.text, "None", "New")?; false } catch { Invalid { .. } => true }
+    let none = rename_folder(lab.text, "West", "")?
+    assert none.count == 1u64 && names(none.text)? == "Test:0 " && parse(none.text)?.len() == 1u64
+    let last = rename_folder(none.text, "Test", "")?
+    assert names(last.text)? == "" && !last.text.contains("folders")
+}
+
+test "a list of folders over several lines" {
+    let text = "folders = [\n  \"a ] b\", # one\n  'c',\n]\n[[sessions]]\nid = \"1\"\nname = \"x\"\nhost = \"y\"\n"
+    assert names(text)? == "a ] b:0 c:0 "
+    let more = add_folder(text, "d\"e")?
+    assert more == "folders = [\"a ] b\", \"c\", \"d\\\"e\"]\n[[sessions]]\nid = \"1\"\nname = \"x\"\nhost = \"y\"\n"
+    assert add_folder("", "New")? == "folders = [\"New\"]\n"
+}
+
+test "MobaXterm: only SSH, and merges without overwriting" {
+    let text = "\u{feff}[Bookmarks]\r\nSubRep=\r\nImgNum=42\r\nOne=#109#0%host%22%alice%%-1%some-command#options\r\n[Bookmarks_2]\r\nSubRep=Prod\\West\r\nTwo=#42#0%example.net%2222%bob%more\r\nDesktop=#91#4%other%3389%user\r\nBroken=#109#0%bad%99999%a\r\n[Other]\r\nIgnored=#109#0%host%22%ignored"
+    let found = parse_mobaxterm(std.bytes.of_str(text))?
+    assert found.sessions.len() == 2u64 && found.skipped == 2u64
+    assert found.sessions[0].username == "alice" && found.sessions[0].startup_command.is_empty() && !found.sessions[0].x11_forwarding
+    assert found.sessions[1].name == "Two" && found.sessions[1].folder == "Prod/West" && found.sessions[1].port == 2222i64
+    let merged = merge("", found.sessions.view_of(), "m")?
+    assert merged.added == 2u64 && merge(merged.text, found.sessions.view_of(), "m")?.added == 0u64
+}
+
+test "MobaXterm: the encodings of Windows, and without user" {
+    let wide: Vec<u8> = [0xFFu8, 0xFEu8]
+    for c in "[Bookmarks]\n\u{c1}rea=#109#0%example.org%%%".chars() {
+        let n: u32 = c
+        wide.push((n & 255u32).to_u8())
+        wide.push((n >> 8u32).to_u8())
+    }
+    let area = parse_mobaxterm(wide.view_of())?.sessions
+    assert area[0].name == "\u{c1}rea" && area[0].port == 22i64 && area[0].username.is_empty()
+    wide.push(0u8)
+    assert try { let _ = parse_mobaxterm(wide.view_of())?; false } catch { Invalid { .. } => true }
+    let old: Vec<u8> = []
+    for b in std.bytes.of_str("[Bookmarks]\nEspa~a=#109#0%example%22%a") { old.push(if b == '~' { 0xF1u8 } else { b }) }
+    assert parse_mobaxterm(old.view_of())?.sessions[0].name == "Espa\u{f1}a"
+    assert try { let _ = parse_mobaxterm(std.bytes.of_str("[Bookmarks]\nNo=#109#0%%22%user"))?; false } catch { Invalid { .. } => true }
+}
+
+test "X11 forwarding is kept, but neither exported nor imported" {
+    let s = Session { id: "a", name: "n", host: "h", x11_forwarding: true }
+    let text = append("", s)?
+    assert text.contains("x11_forwarding = true\n") && parse(text)?[0].x11_forwarding
+    assert !from_json(to_json([s.clone()]))?[0].x11_forwarding && !to_json([s.clone()]).contains("x11")
+    s.x11_forwarding = false
+    assert !update(text, s)?.contains("x11_forwarding")
+}

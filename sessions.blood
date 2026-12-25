@@ -18,6 +18,8 @@ pub struct Session {
     known_hosts: str = ""
     jump_host: str = ""
     agent_forwarding: bool = false
+    /// Lets the programs of the server open windows here.
+    x11_forwarding: bool = false
     startup_command: str = ""
     favorite: bool = false
     /// For a local session, the shell's id (`powershell`, `cmd`, `wsl:Ubuntu`) and its folder.
@@ -62,6 +64,7 @@ pub fn parse(text: str) -> Vec<Session> fails { Invalid } {
             known_hosts: item.get_str("known_hosts") ?? "",
             jump_host: item.get_str("jump_host") ?? "",
             agent_forwarding: item.get_bool("agent_forwarding") ?? false,
+            x11_forwarding: item.get_bool("x11_forwarding") ?? false,
             startup_command: item.get_str("startup_command") ?? "",
             favorite: item.get_bool("favorite") ?? false,
             shell: item.get_str("shell") ?? "",
@@ -247,6 +250,7 @@ pub fn append(text: str, s: Session) -> str fails { Invalid } {
     if !s.jump_host.is_empty() { push_field(mut out, "jump_host", s.jump_host) }
     if !s.startup_command.is_empty() { push_field(mut out, "startup_command", s.startup_command) }
     if s.agent_forwarding { out.push_str("agent_forwarding = true\n") }
+    if s.x11_forwarding { out.push_str("x11_forwarding = true\n") }
     if s.favorite { out.push_str("favorite = true\n") }
     if !s.shell.is_empty() { push_field(mut out, "shell", s.shell) }
     if !s.cwd.is_empty() { push_field(mut out, "cwd", s.cwd) }
@@ -465,7 +469,7 @@ pub fn update(text: str, s: Session) -> str fails { Invalid } {
     ] {
         changed = if value == usual { without_line(changed, key) } else { with_line(changed, key, quoted(value)) }
     }
-    for (key, value) in [("agent_forwarding", s.agent_forwarding), ("favorite", s.favorite)] {
+    for (key, value) in [("agent_forwarding", s.agent_forwarding), ("x11_forwarding", s.x11_forwarding), ("favorite", s.favorite)] {
         changed = if value { with_line(changed, key, "true") } else { without_line(changed, key) }
     }
     changed = if s.color == 0i64 { without_line(changed, "color") } else { with_line(changed, "color", "${s.color}") }
@@ -482,7 +486,7 @@ priv fn same(a: Session, b: Session) -> bool {
     a.name == b.name && a.host == b.host && a.port == b.port && a.username == b.username && a.protocol == b.protocol
         && a.auth_method == b.auth_method && a.folder == b.folder && a.key_path == b.key_path
         && a.known_hosts == b.known_hosts && a.jump_host == b.jump_host && a.startup_command == b.startup_command
-        && a.shell == b.shell && a.cwd == b.cwd && a.agent_forwarding == b.agent_forwarding
+        && a.shell == b.shell && a.cwd == b.cwd && a.agent_forwarding == b.agent_forwarding && a.x11_forwarding == b.x11_forwarding
         && a.favorite == b.favorite && a.color == b.color
 }
 

@@ -17,6 +17,8 @@ Requires Blood 0.0.19. Blood is pre-alpha, so expect this library to change with
 - Reads `~/.ssh/config`, with `Include`, `Host` and `Match`.
 - Jump hosts can be addresses or the names of other saved sessions.
 - Imports and exports the JSON file of ams-term, and merges without duplicates.
+- Imports the SSH bookmarks of MobaXterm.
+- Folders, which can be empty: list, add, rename and remove.
 - Values that `ssh` could read as options are refused.
 
 ## Install
@@ -25,7 +27,7 @@ In your `package.blood`:
 
 ```blood
 deps: [
-    Dep { name: "sessions", source: .Git { url: "https://github.com/msalexms/blood-sessions", tag: "v0.12.1" }, caps: [.Fs] }
+    Dep { name: "sessions", source: .Git { url: "https://github.com/msalexms/blood-sessions", tag: "v0.13.0" }, caps: [.Fs] }
 ]
 ```
 
@@ -97,6 +99,8 @@ the terminal.
 | `parse_ssh_config`, `read_ssh_config`, `Computer` | Hosts of an OpenSSH configuration |
 | `ConfigFiles.Disk()`, `ConfigFiles.None()` | Where included files come from |
 | `from_json`, `to_json`, `merge` | Exchange with ams-term |
+| `parse_mobaxterm` | The SSH bookmarks of a `.mxtsessions` or `MobaXterm.ini` |
+| `folders`, `add_folder`, `rename_folder` | The folders, also the empty ones |
 
 ## Platforms
 
