@@ -25,6 +25,10 @@ pub struct Session {
     cwd: str = ""
     /// Label colour: 0 for none, 1 to 6 for red, orange, yellow, green, blue and purple.
     color: i64 = 0i64
+    /// When it was last opened, like `2026-12-25T09:30:00Z`, and how many times: see `mark_used`.
+    /// Two of these dates sort as texts.
+    last_used: str = ""
+    use_count: i64 = 0i64
 }
 
 @derive(std.Show)
@@ -63,6 +67,8 @@ pub fn parse(text: str) -> Vec<Session> fails { Invalid } {
             shell: item.get_str("shell") ?? "",
             cwd: item.get_str("cwd") ?? "",
             color: item.get_int("color") ?? 0i64,
+            last_used: item.get_str("last_used") ?? "",
+            use_count: item.get_int("use_count") ?? 0i64,
         })
     }
     out
@@ -418,6 +424,16 @@ pub fn set_favorite(text: str, id: str, favorite: bool) -> str fails { Invalid }
     checked(text, "${text[0u64..block.start]}$changed${text[block.end..text.len()]}")?
 }
 
+/// `text` with session `id` opened once more, at `when` (`2026-12-25T09:30:00Z`).
+pub fn mark_used(text: str, id: str, when: str) -> str fails { Invalid } {
+    let count: i64 = 0i64
+    for s in parse(text)? { if s.id == id { count = s.use_count } }
+    let block: Block = block_of(text, id)?
+    let changed: str = with_line(text[block.start..block.end].clone(), "last_used", quoted(when))
+    changed = with_line(changed, "use_count", "${count + 1i64}")
+    checked(text, "${text[0u64..block.start]}$changed${text[block.end..text.len()]}")?
+}
+
 /// `text` with `s` in it: `update` when there is a session with its id, else `append`.
 pub fn put(text: str, s: Session) -> str fails { Invalid } {
     for have in parse(text)? { if have.id == s.id { return update(text, s)? } }
@@ -425,7 +441,7 @@ pub fn put(text: str, s: Session) -> str fails { Invalid } {
 }
 
 /// `text` with the session that has the id of `s` changed to be `s`. What this library doesn't
-/// know about the entry (dates, tags, counters) stays.
+/// know about the entry (tags, the date it was made) stays, and so does when it was used.
 pub fn update(text: str, s: Session) -> str fails { Invalid } {
     if s.name.is_empty() {
         fail Invalid { message: "a session needs a name" }

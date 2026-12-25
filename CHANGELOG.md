@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.12.0
+
+- `Session` has `last_used` and `use_count`, and `mark_used` notes that one was opened.
+
 ## 0.11.0
 
 - `put` adds a session, or updates the one that has its id.

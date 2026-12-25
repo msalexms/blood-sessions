@@ -10,7 +10,7 @@ In your `package.blood`:
 
 ```blood
 deps: [
-    Dep { name: "sessions", source: .Git { url: "https://github.com/msalexms/blood-sessions", tag: "v0.11.0" }, caps: [.Fs] }
+    Dep { name: "sessions", source: .Git { url: "https://github.com/msalexms/blood-sessions", tag: "v0.12.0" }, caps: [.Fs] }
 ]
 ```
 
@@ -33,7 +33,7 @@ if sessions.ssh_args(list[0]) is .Some(args) {
   rewriting the entries already there.
 - `remove(text, id)` deletes one entry and refuses when it cannot do it cleanly.
 - `put(text, session)` adds the session, or changes the one that has its id.
-- `rename`, `move_to`, `set_favorite` and `update` edit one entry and keep its other fields.
+- `rename`, `move_to`, `set_favorite`, `mark_used` and `update` edit one entry and keep its other fields.
 - `ssh_args_in(session, list)` also takes jump hosts that are names of sessions in the list, and
   `jump_chain` gives the servers on the way.
 - `parse_ssh_config(text, home)` reads the hosts of an OpenSSH `~/.ssh/config`; `from_json` and
