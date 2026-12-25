@@ -1,8 +1,23 @@
+<p align="center"><img src=".github/header.svg" alt="blood-sessions: Saved SSH sessions, ssh_config reading and ssh arguments" width="100%"></p>
+
 # blood-sessions
 
-**Saved SSH sessions for Blood.** Reads a `sessions.toml` (the format [ams-term](https://github.com/msalexms/ams-term) writes) or an OpenSSH `~/.ssh/config`, and gives the `ssh` arguments that open each entry.
+[![CI](https://github.com/msalexms/blood-sessions/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/msalexms/blood-sessions/actions/workflows/test.yml) [![Release](https://img.shields.io/github/v/release/msalexms/blood-sessions?color=d3202f)](https://github.com/msalexms/blood-sessions/releases) ![Blood 0.0.19](https://img.shields.io/badge/Blood-0.0.19-d3202f) ![Platforms: Windows and Linux](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-grey) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-grey)](LICENSE)
+
+**Saved SSH sessions for Blood.**
+
+Reads a `sessions.toml` (the format [ams-term](https://github.com/msalexms/ams-term) writes) or an OpenSSH `~/.ssh/config`, edits the file without rewriting the rest of it, and gives the `ssh` arguments that open each entry.
 
 Requires Blood 0.0.19. Blood is pre-alpha, so expect this library to change with it.
+
+## Features
+
+- Parses `sessions.toml` and builds the arguments for OpenSSH.
+- Adds, changes and removes one entry, leaving the other bytes of the file as they were.
+- Reads `~/.ssh/config`, with `Include`, `Host` and `Match`.
+- Jump hosts can be addresses or the names of other saved sessions.
+- Imports and exports the JSON file of ams-term, and merges without duplicates.
+- Values that `ssh` could read as options are refused.
 
 ## Install
 
@@ -18,33 +33,74 @@ Then run `blood pkg lock`.
 
 `.Fs` is only for `ConfigFiles.Disk()`; leave `caps` out if you do not use it.
 
-## Use
+## Quick start
+
+Turn a session file into `ssh` command lines:
 
 ```blood
-let list = sessions.parse(text)?
-if sessions.ssh_args(list[0]) is .Some(args) {
-    // run `ssh` with `args` inside a PTY
+namespace app
+
+const FILE: str = """
+[[sessions]]
+id = "1"
+name = "web"
+host = "example.com"
+username = "deploy"
+"""
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let list = try { sessions.parse(FILE)? } catch { _ => return 1 }
+        for session in list {
+            if sessions.ssh_args(session) is .Some(args) {
+                let line = std.text.join(args, " ")
+                say("ssh $line\n")
+            }
+        }
+    }
+    0
+}
+
+fn say(text: str) needs { std.sys.Stdio } {
+    let _ = try { std.sys.Stdio.write_out(std.bytes.of_str(text))?; true } catch { _ => false }
 }
 ```
 
+## Guide
+
+The library does not start `ssh` and, apart from `read_ssh_config`, touches no file or network: you read
+the text, pass it in and write the result. Passwords are not part of the file; `ssh` asks for them in
+the terminal.
+
+- **Editing.** `from_address` makes a session from `user@host:port`; `put`, `append`, `update`, `rename`,
+  `move_to`, `set_favorite`, `mark_used` and `remove` return the new file text. Changes to one entry keep
+  its other fields. A change that would not read back fails.
+- **Jump hosts.** `ssh_args_in(session, list)` also takes names of sessions in the list, up to three hops;
+  `jump_chain` gives the servers on the way.
+- **OpenSSH configuration.** `parse_ssh_config(text, home)` reads the text alone.
+  `read_ssh_config(path, computer)` also follows `Include`, given a `ConfigFiles`: `ConfigFiles.Disk()`
+  reads this computer's.
+- **Exchange.** `from_json` and `to_json` read and write the file ams-term exports. `merge(text, found,
+  id_prefix)` adds the sessions of either source to a `sessions.toml`, skipping those it already has.
+
 ## API
 
-- `from_address("user@host:port", id)` and `append(text, session)` add a session without
-  rewriting the entries already there.
-- `remove(text, id)` deletes one entry and refuses when it cannot do it cleanly.
-- `put(text, session)` adds the session, or changes the one that has its id.
-- `rename`, `move_to`, `set_favorite`, `mark_used` and `update` edit one entry and keep its other fields.
-- `ssh_args_in(session, list)` also takes jump hosts that are names of sessions in the list, and
-  `jump_chain` gives the servers on the way.
-- `parse_ssh_config(text, home)` reads the hosts of an OpenSSH `~/.ssh/config`; `from_json` and
-  `to_json` read and write the file ams-term exports. `merge(text, found, id_prefix)` adds either
-  to a `sessions.toml`, skipping sessions it already has.
-- `read_ssh_config(path, computer)` does the same with the files it includes, given a `ConfigFiles`:
-  `ConfigFiles.Disk()` reads this computer's.
-- The rest are pure functions, no file or network access: you read the file and you start `ssh`.
-- Passwords are not part of the file; `ssh` asks for them in the terminal.
-- Values that `ssh` could read as options are refused.
-- A `startup_command` assumes a POSIX shell on the server.
+| Item | What it does |
+| --- | --- |
+| `Session`, `Invalid` | One entry; the error of parsing and editing |
+| `parse(text)` | The sessions of a `sessions.toml` |
+| `ssh_args`, `target` | Arguments for `ssh`, or options and destination alone |
+| `ssh_args_in`, `target_in`, `jump_chain` | The same with jump hosts by session name |
+| `from_address(text, id)` | A new session from an address or `ssh://` URI |
+| `put`, `append`, `update`, `remove` | Add, change or delete an entry |
+| `rename`, `move_to`, `set_favorite`, `mark_used` | Change one thing of an entry |
+| `parse_ssh_config`, `read_ssh_config`, `Computer` | Hosts of an OpenSSH configuration |
+| `ConfigFiles.Disk()`, `ConfigFiles.None()` | Where included files come from |
+| `from_json`, `to_json`, `merge` | Exchange with ams-term |
+
+## Platforms
+
+Windows and Linux; CI runs the tests on Linux. See the first limit for `~` in key paths.
 
 ## Standards
 
@@ -56,12 +112,27 @@ names. Not covered: `Match exec`, which would run a command just to list hosts, 
 `%C` and `%i`; and tokens that depend on the server in an `Include`.
 `from_address` reads the destinations of ssh(1), except `ssh://` ones with encoded characters.
 
-## Develop
+## Limits
+
+- An `IdentityFile` that starts with `~` comes out with `\` separators, which is right only on Windows.
+- `append`, and so `put` of a new session, does not write `last_used` or `use_count`.
+- Editing an entry needs an `id` that no other entry has.
+- A `startup_command` assumes a POSIX shell on the server.
+
+## Development
 
 ```sh
+blood pkg fetch
 blood test
 ```
 
-## License
+## Related
+
+- [blood-ssh](https://github.com/msalexms/blood-ssh): an SSH client written in Blood, for opening a session without the `ssh` program.
+- [blood-tunnel](https://github.com/msalexms/blood-tunnel): port forwarding rules for a session.
+- [blood-credentials](https://github.com/msalexms/blood-credentials): store passwords outside the session file.
+- [blood-sessionwatch](https://github.com/msalexms/blood-sessionwatch): know when a dropped connection is worth reopening.
+
+## Licence
 
 MIT, see [LICENSE](LICENSE).
