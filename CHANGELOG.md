@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.2
+
+- Fixed: a wildcard of `Include`, `Host` or `Match` over a name with accents ended the program. They go by characters now, so `?` is a whole letter.
+- A wildcard with many `*` took a time that grew without limit.
+- A startup command that ends in `&` or in a comment kept the login shell from starting.
+
 ## 0.13.0
 
 - `folders`, `add_folder` and `rename_folder`: folders that can be empty.

@@ -103,53 +103,65 @@ priv fn in_order(names: Vec<str>) -> Vec<str> {
     out
 }
 
-/// Whether the glob(7) `pattern` is all of `name`.
+/// Whether the glob(7) `pattern` is all of `name`, character by character. Only the last `*` is ever
+/// tried again, so the time never grows out of hand.
 fn glob_matches(pattern: str, name: str) -> bool {
-    if pattern.is_empty() {
-        return name.is_empty()
-    }
-    let c = pattern.byte(0)
-    let rest: str = pattern[1..pattern.len()].clone()
-    if c == '*' {
-        for i in 0..name.len() + 1 {
-            if glob_matches(rest, name[i..name.len()]) {
-                return true
-            }
+    let p: Vec<u32> = scalars(pattern)
+    let n: Vec<u32> = scalars(name)
+    let i: u64 = 0
+    let k: u64 = 0
+    // Where the last `*` is, and the first character it doesn't take.
+    let star: Option<(u64, u64)> = .None
+    while k < n.len() {
+        if i < p.len() && p[i] == 42u32 {
+            star = .Some((i, k))
+            i += 1
+        } else if one_matches(p.view_of(), i, n[k]) is .Some(next) {
+            i = next
+            k += 1
+        } else if star is .Some(at) {
+            star = .Some((at.0, at.1 + 1))
+            i = at.0 + 1
+            k = at.1 + 1
+        } else {
+            return false
         }
-        return false
     }
-    if name.is_empty() {
-        return false
-    }
-    let first = name.byte(0)
-    let after: str = name[1..name.len()].clone()
-    if c == '?' {
-        return glob_matches(rest, after)
-    }
-    if c == '[' {
-        let i: u64 = 1
-        let negated: bool = pattern.len() > 1 && (pattern.byte(1) == '!' || pattern.byte(1) == '^')
-        if negated {
-            i = 2
-        }
+    while i < p.len() && p[i] == 42u32 { i += 1 }
+    i == p.len()
+}
+
+priv fn scalars(text: str) -> Vec<u32> {
+    let out = Vec.with_capacity<u32>(text.len())
+    for c: u32 in text.chars() { out.push(c) }
+    out
+}
+
+/// What follows in `p` when its part at `i`, that is not a `*`, matches `c`.
+priv fn one_matches(p: [u32], start: u64, c: u32) -> Option<u64> {
+    if start >= p.len { return .None }
+    // `?`, and `[` until its `]`.
+    if p[start] == 63u32 { return .Some(start + 1) }
+    if p[start] == 91u32 {
+        let i: u64 = start + 1
+        let negated: bool = i < p.len && (p[i] == 33u32 || p[i] == 94u32)
+        if negated { i += 1 }
         let begin: u64 = i
         let inside: bool = false
         // A `]` right at the start is one of the characters.
-        while i < pattern.len() && (pattern.byte(i) != ']' || i == begin) {
-            if i + 2 < pattern.len() && pattern.byte(i + 1) == '-' && pattern.byte(i + 2) != ']' {
-                inside = inside || (first >= pattern.byte(i) && first <= pattern.byte(i + 2))
+        while i < p.len && (p[i] != 93u32 || i == begin) {
+            if i + 2 < p.len && p[i + 1] == 45u32 && p[i + 2] != 93u32 {
+                inside = inside || (c >= p[i] && c <= p[i + 2])
                 i += 3
             } else {
-                inside = inside || first == pattern.byte(i)
+                inside = inside || c == p[i]
                 i += 1
             }
         }
-        if i < pattern.len() {
-            return inside != negated && glob_matches(pattern[i + 1..pattern.len()], after)
-        }
+        if i < p.len { return if inside != negated { .Some(i + 1) } else { .None } }
         // Never closed: a plain bracket.
     }
-    first == c && glob_matches(rest, after)
+    if p[start] == c { .Some(start + 1) } else { .None }
 }
 
 /// How deep files can include one another, as in OpenSSH.

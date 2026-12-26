@@ -1,7 +1,7 @@
 /// Saved SSH sessions: read ams-term's `sessions.toml` and build `ssh` arguments.
 Package {
     name: "sessions"
-    version: "0.13.0"
+    version: "0.13.2"
     src: "."
     deps: [Dep { name: "toml", source: .Blood }]
 }
