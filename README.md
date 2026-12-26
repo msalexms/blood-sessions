@@ -2,13 +2,13 @@
 
 # blood-sessions
 
-[![CI](https://github.com/msalexms/blood-sessions/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/msalexms/blood-sessions/actions/workflows/test.yml) [![Release](https://img.shields.io/github/v/release/msalexms/blood-sessions?color=d3202f)](https://github.com/msalexms/blood-sessions/releases) ![Blood 0.0.19](https://img.shields.io/badge/Blood-0.0.19-d3202f) ![Platforms: Windows and Linux](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-grey) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-grey)](LICENSE)
+[![CI](https://github.com/msalexms/blood-sessions/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/msalexms/blood-sessions/actions/workflows/test.yml) [![Release](https://img.shields.io/github/v/release/msalexms/blood-sessions?color=d3202f)](https://github.com/msalexms/blood-sessions/releases) ![Blood 0.0.23](https://img.shields.io/badge/Blood-0.0.23-d3202f) ![Platforms: Windows and Linux](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-grey) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-grey)](LICENSE)
 
 **Saved SSH sessions for Blood.**
 
 Reads a `sessions.toml` (the format [ams-term](https://github.com/msalexms/ams-term) writes) or an OpenSSH `~/.ssh/config`, edits the file without rewriting the rest of it, and gives the `ssh` arguments that open each entry.
 
-Requires Blood 0.0.19. Blood is pre-alpha, so expect this library to change with it.
+Requires Blood 0.0.23. With Blood 0.0.19, use [`v0.13.0`](https://github.com/msalexms/blood-sessions/tree/v0.13.0). Blood is pre-alpha, so expect this library to change with it.
 
 ## Features
 
@@ -27,7 +27,7 @@ In your `package.blood`:
 
 ```blood
 deps: [
-    Dep { name: "sessions", source: .Git { url: "https://github.com/msalexms/blood-sessions", tag: "v0.13.0" }, caps: [.Fs] }
+    Dep { name: "sessions", source: .Git { url: "https://github.com/msalexms/blood-sessions", tag: "v0.13.1" }, caps: [.Fs] }
 ]
 ```
 
