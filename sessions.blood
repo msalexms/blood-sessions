@@ -137,7 +137,8 @@ fn command_line(s: Session, move t: Target) -> Vec<str> {
     out.push("--")
     out.push(move destination)
     if !s.startup_command.is_empty() {
-        out.push("${s.startup_command}; exec $$SHELL -l")
+        // On its own line, for a command that ends in `&` or in a comment.
+        out.push("${s.startup_command}\nexec $$SHELL -l")
     }
     out
 }

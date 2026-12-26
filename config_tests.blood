@@ -125,3 +125,15 @@ test "the files of this computer" {
         assert ConfigFiles.read("./nothing").is_none()
     }
 }
+
+test "a glob goes by characters and not by bytes" {
+    assert !glob_matches("*.conf", "año")
+    assert glob_matches("?.conf", "ñ.conf") && glob_matches("[ñ-ó]x", "óx") && glob_matches("a*o", "año")
+}
+
+test "a glob with many stars doesn't take forever" {
+    let name: str = ""
+    for _ in 0..200u64 { name.push("a") }
+    assert !glob_matches("*a*a*a*a*a*a*a*a*b", name)
+    assert glob_matches("*a*a*a*a*a*a*a*a*", name)
+}
