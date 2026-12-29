@@ -33,7 +33,8 @@ deps: [
 
 Then run `blood pkg lock`.
 
-`.Fs` is only for `ConfigFiles.Disk()`; leave `caps` out if you do not use it.
+`.Fs` is only for `ConfigFiles.Disk()`. Without it a program that does not use that still builds, but
+`blood check` refuses the library.
 
 ## Quick start
 
